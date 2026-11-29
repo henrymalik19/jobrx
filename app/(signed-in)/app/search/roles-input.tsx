@@ -22,6 +22,9 @@ export function RolesInput({ defaultValue }: { defaultValue: string[] }) {
   const [found, setFound] = useState<JobTitleSuggestion[]>([]);
   const [active, setActive] = useState(-1);
   const [dragging, setDragging] = useState<number | null>(null);
+  /** The order before a drag, put back if it ends without a drop (Escape, or let go outside the list). */
+  const beforeDrag = useRef<string[] | null>(null);
+  const dropped = useRef(false);
   const listId = useId();
   const asked = useRef(0);
 
@@ -83,19 +86,48 @@ export function RolesInput({ defaultValue }: { defaultValue: string[] }) {
     <div className="flex flex-col gap-2">
       <input type="hidden" name="roles" value={roles.join(", ")} />
       {roles.length > 0 && (
-        <ul className="flex flex-wrap gap-2" aria-label="Target roles, in order">
+        <ul
+          className="flex flex-wrap gap-2"
+          aria-label="Target roles, in order"
+          // Let go between chips is a drop too (the order shown is kept).
+          onDragOver={(e) => dragging != null && e.preventDefault()}
+          onDrop={(e) => {
+            e.preventDefault();
+            dropped.current = true;
+          }}
+        >
           {roles.map((role, i) => (
             <li
               key={role}
               draggable
-              onDragStart={() => setDragging(i)}
-              onDragOver={(e) => e.preventDefault()}
-              onDrop={() => {
-                if (dragging != null) move(dragging, i);
+              onDragStart={(e) => {
+                e.dataTransfer.effectAllowed = "move";
+                e.dataTransfer.setData("text/plain", role);
+                beforeDrag.current = roles;
+                dropped.current = false;
+                setDragging(i);
+              }}
+              // The list moves as you drag: once the pointer is past a chip's middle, the dragged one takes its place,
+              // so where it will land (and which roles LinkedIn searches) shows before you let go.
+              onDragOver={(e) => {
+                e.preventDefault();
+                if (dragging == null || dragging === i) return;
+                const box = e.currentTarget.getBoundingClientRect();
+                const past = dragging < i ? e.clientX > box.left + box.width / 2 : e.clientX < box.left + box.width / 2;
+                if (!past) return;
+                move(dragging, i);
+                setDragging(i);
+              }}
+              onDrop={(e) => {
+                e.preventDefault();
+                dropped.current = true;
+              }}
+              onDragEnd={() => {
+                if (!dropped.current && beforeDrag.current) setRoles(beforeDrag.current);
+                beforeDrag.current = null;
                 setDragging(null);
               }}
-              onDragEnd={() => setDragging(null)}
-              className={`flex items-center gap-1 rounded-full border py-1 pr-1 pl-1.5 text-sm ${i < LINKEDIN_SEARCHED ? "border-primary/40 bg-primary/10" : "bg-muted"} ${dragging === i ? "opacity-50" : ""}`}
+              className={`flex items-center gap-1 rounded-full border py-1 pr-1 pl-1.5 text-sm transition-colors ${i < LINKEDIN_SEARCHED ? "border-primary/40 bg-primary/10" : "bg-muted"} ${dragging === i ? "border-dashed border-primary opacity-60 ring-2 ring-primary/40" : ""}`}
             >
               <GripVertical className="size-3.5 shrink-0 cursor-grab text-muted-foreground max-md:hidden" aria-hidden />
               {i > 0 && (

@@ -412,7 +412,8 @@ async function Profile({ searchParams }: { searchParams: SearchParams }) {
 
       {tab === "experience" && (
         <>
-      <Card>
+      {/* Not clipped: a job's skill suggestions can hang below the card. */}
+      <Card className="overflow-visible">
         <CardHeader>
           <CardTitle>Employment</CardTitle>
           <CardDescription className="flex items-center gap-1.5">

@@ -35,6 +35,43 @@ test("saves target roles and scoring separately, each keeping the other", async 
   }
 });
 
+test("role suggestions show in full, below the card's edge", async ({ page }) => {
+  await page.setViewportSize({ width: 1400, height: 900 });
+  await page.goto("/app/search");
+  await page.getByPlaceholder(/Add another role|Senior Software Engineer/).fill("Engineer");
+  const list = page.getByRole("listbox");
+  await expect(list).toBeVisible();
+  // Each suggestion can be clicked: nothing (the card's edge, the next card) covers the last one.
+  const last = list.getByRole("option").last();
+  await last.scrollIntoViewIfNeeded();
+  const box = (await last.boundingBox())!;
+  const hit = await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.closest('[role="option"]')?.textContent ?? null, [box.x + box.width / 2, box.y + box.height / 2]);
+  expect(hit).toBe(await last.textContent());
+  if (process.env.E2E_SHOTS) await page.screenshot({ path: `${process.env.E2E_SHOTS}/search-suggestions.png` });
+});
+
+test("dragging a role moves the others as it goes, and saves in that order", async ({ page }) => {
+  const { data: before } = await db.from("match_criteria").select("*").eq("user_id", E2E_USER.id).maybeSingle();
+  await db.from("match_criteria").upsert({ ...(before ?? {}), user_id: E2E_USER.id, roles: ["Alpha Engineer", "Beta Engineer", "Gamma Engineer", "Delta Engineer"] });
+  try {
+    await page.setViewportSize({ width: 1400, height: 900 });
+    await page.goto("/app/search");
+    const chips = page.getByRole("list", { name: "Target roles, in order" }).getByRole("listitem");
+    const chip = (name: string) => chips.filter({ hasText: name });
+    // Delta to the front, by its left half of Alpha: LinkedIn's three are then Delta, Alpha, Beta.
+    await chip("Delta Engineer").dragTo(chip("Alpha Engineer"), { targetPosition: { x: 4, y: 8 } });
+    await expect(chips.first()).toContainText("Delta Engineer");
+    if (process.env.E2E_SHOTS) await page.screenshot({ path: `${process.env.E2E_SHOTS}/search-drag.png` });
+    await page.getByRole("button", { name: "Save roles" }).click();
+    await expect(page.getByText(/Saved\. Scoring and the next LinkedIn search/)).toBeVisible();
+    const { data } = await db.from("match_criteria").select("roles").eq("user_id", E2E_USER.id).single();
+    expect(data!.roles).toEqual(["Delta Engineer", "Alpha Engineer", "Beta Engineer", "Gamma Engineer"]);
+  } finally {
+    if (before) await db.from("match_criteria").upsert(before);
+    else await db.from("match_criteria").delete().eq("user_id", E2E_USER.id);
+  }
+});
+
 test("on a phone: move a role up, tap seniority chips, and check saved jobs before removing any", async ({ page }) => {
   const { data: before } = await db.from("match_criteria").select("*").eq("user_id", E2E_USER.id).maybeSingle();
   await db.from("match_criteria").upsert({ ...(before ?? {}), user_id: E2E_USER.id, roles: ["Staff Engineer", "Platform Engineer"], seniority: [] });

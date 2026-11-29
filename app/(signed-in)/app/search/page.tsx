@@ -72,7 +72,8 @@ async function SearchCriteria() {
     <div className="flex flex-col gap-8">
       {/* In the order a job goes through: what you're after, which postings are saved, how saved ones are scored. */}
       <Section title="What you're looking for" hint="The roles you're after. Claude scores saved jobs against them, and the runner searches LinkedIn for the first 3.">
-        <Card className="xl:col-span-2">
+        {/* Not clipped: the suggestions under the box hang below the card. */}
+        <Card className="overflow-visible xl:col-span-2">
           <CardHeader>
             <CardTitle>Target roles</CardTitle>
           </CardHeader>
