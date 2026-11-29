@@ -1,6 +1,7 @@
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { ownerContext } from "@/server/auth/require-owner";
+import { latestDesktopVersion, newerVersion } from "@/server/modules/apply/desktop-release";
 import { getRunnerStatus, runnerRunning, type RunnerStatus } from "@/server/modules/apply/runner-status";
 import { ago } from "@/shared/format";
 import { APP_VERSION, shortSha } from "@/shared/version";
@@ -23,7 +24,11 @@ function Commit({ sha, message }: { sha: string; message: string }) {
 }
 
 /** Whether a running runner is current: updating by itself, stuck on something, needing a restart, or the app's version. */
-function UpdateBadge({ runner, sameAsApp }: { runner: RunnerStatus; sameAsApp: boolean }) {
+function UpdateBadge({ runner, sameAsApp, latest }: { runner: RunnerStatus; sameAsApp: boolean; latest: string | null }) {
+  // The desktop app: a newer version is installed from its menu.
+  if (runner.appVersion && latest && newerVersion(latest, runner.appVersion)) {
+    return <Badge className={TONE_BADGE.warning} title="Choose Install update in the Jobrx menu (menu bar on a Mac, tray on Windows).">{latest} is out</Badge>;
+  }
   if (runner.updateBlocked) {
     return <Badge className={TONE_BADGE.warning} title={`Newer code is on GitHub, but ${runner.updateBlocked}. Pull it yourself, then restart.`}>Can&apos;t update itself</Badge>;
   }
@@ -33,7 +38,7 @@ function UpdateBadge({ runner, sameAsApp }: { runner: RunnerStatus; sameAsApp: b
   if (runner.behind) return <Badge className={TONE_BADGE.warning} title="The code changed since it started.">Restart to update</Badge>;
   if (APP_VERSION.sha && !sameAsApp) {
     return (
-      <Badge className={TONE_BADGE.warning} title={runner.autoUpdate ? "It runs other code than the app; it picks up a push within 10 minutes once nothing is open." : "It runs other code than the app."}>
+      <Badge className={TONE_BADGE.warning} title={runner.appVersion ? "It runs other code than the app: a push that changed the runner builds a new desktop version in about 15 minutes." : runner.autoUpdate ? "It runs other code than the app; it picks up a push within 10 minutes once nothing is open." : "It runs other code than the app."}>
         Not the app&apos;s version
       </Badge>
     );
@@ -47,7 +52,7 @@ function UpdateBadge({ runner, sameAsApp }: { runner: RunnerStatus; sameAsApp: b
  */
 export async function VersionsCard() {
   const { db, owner } = await ownerContext();
-  const runner = await getRunnerStatus(db, owner.id);
+  const [runner, latest] = await Promise.all([getRunnerStatus(db, owner.id), latestDesktopVersion()]);
   const now = new Date();
   const running = runner ? runnerRunning(runner, now) : false;
   const sameAsApp = !!runner && !!APP_VERSION.sha && runner.version === APP_VERSION.sha;
@@ -57,7 +62,8 @@ export async function VersionsCard() {
         <CardTitle>Versions</CardTitle>
         <CardDescription>
           The code the app and the apply runner each run. A push to main deploys the app in a few minutes. The runner in the
-          Jobrx app runs the code it was built from and tells you when a newer version is out. One run from the repo checks
+          Jobrx app runs the code it was built from: each push that changes it builds a new version, which the app offers
+          within the hour. One run from the repo checks
           GitHub every 10 minutes and, once nothing is open, pulls the new code and restarts itself; one started some other way
           than <code className="rounded bg-muted px-1">pnpm worker:apply</code> needs a restart.
         </CardDescription>
@@ -74,15 +80,16 @@ export async function VersionsCard() {
             {runner && (
               <Badge className={running ? TONE_BADGE.success : TONE_BADGE.muted}>{running ? "Running" : "Not running"}</Badge>
             )}
-            {runner && running && <UpdateBadge runner={runner} sameAsApp={sameAsApp} />}
+            {runner && running && <UpdateBadge runner={runner} sameAsApp={sameAsApp} latest={latest} />}
           </span>
           {runner ? (
             <>
               <Commit sha={runner.version} message={runner.message} />
               <span className="text-xs text-muted-foreground">
+                {runner.appVersion ? `Desktop app ${runner.appVersion} · ` : ""}
                 {running ? `Started ${ago(runner.startedAt, now)}` : runner.stoppedAt ? `Stopped ${ago(runner.stoppedAt, now)}` : `Last seen ${ago(runner.seenAt, now)}`}
                 {runner.localChanges ? " · with uncommitted changes" : ""}
-                {running && runner.autoUpdate ? " · updates itself" : ""}
+                {running && runner.autoUpdate && !runner.appVersion ? " · updates itself" : ""}
               </span>
             </>
           ) : (

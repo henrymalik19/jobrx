@@ -1,17 +1,54 @@
 name: Desktop app
 
-# A tag desktop-v1.2.3 builds the desktop app (desktop/) at that version for Mac and Windows and publishes it as a
-# GitHub release, which the installed apps find within 6 hours (or from Check for updates):
-#   git tag desktop-v0.1.0 && git push origin desktop-v0.1.0
+# Builds the desktop app (desktop/) for Mac and Windows and publishes it as a GitHub release, which the installed
+# apps find within the hour (or at once from Check for updates). It runs on every push to main that changes code
+# the runner or the app is built from, as the next patch version (0.1.4 after 0.1.3); a tag desktop-v1.2.3 pushed
+# by hand releases that version instead (for a minor or major step):
+#   git tag desktop-v0.2.0 && git push origin desktop-v0.2.0
 on:
   push:
+    branches: [main]
     tags: ["desktop-v*"]
+    paths:
+      - "workers/**"
+      - "server/**"
+      - "shared/**"
+      - "desktop/**"
+      - "package.json"
+      - "pnpm-lock.yaml"
+      - ".github/workflows/desktop.yml"
 
 permissions:
   contents: write
 
+# One release at a time, in push order, so two pushes never take the same version.
+concurrency:
+  group: desktop-release
+  cancel-in-progress: false
+
 jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.next.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: next
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/desktop-v* ]]; then
+            tag="$GITHUB_REF_NAME"
+          else
+            last=$(git tag -l 'desktop-v*' --sort=-v:refname | head -1)
+            IFS=. read -r major minor patch <<< "${last#desktop-v}"
+            tag="desktop-v${major:-0}.${minor:-1}.$(( ${patch:-0} + 1 ))"
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "releasing $tag"
+
   build:
+    needs: version
     strategy:
       matrix:
         os: [macos-latest, windows-latest]
@@ -21,10 +58,9 @@ jobs:
       run:
         shell: bash
     env:
-      VERSION: ${{ github.ref_name }}
+      VERSION: ${{ needs.version.outputs.tag }}
       # Not signed by Apple yet: the Mac build is ad-hoc signed (electron-builder.yml).
       CSC_IDENTITY_AUTO_DISCOVERY: "false"
-      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -39,11 +75,27 @@ jobs:
           npm ci
           npm pkg set version="${VERSION#desktop-v}"
           npm run dist
-      - name: Publish
-        working-directory: desktop
-        run: |
-          # Both builds publish to one release: whichever finishes first creates it.
-          gh release view "$VERSION" >/dev/null 2>&1 || gh release create "$VERSION" --title "Jobrx ${VERSION#desktop-v}" --notes "The Jobrx desktop app (apply runner) at ${GITHUB_SHA::7}." || true
-          shopt -s nullglob
-          files=(release/*.dmg release/*.exe)
-          gh release upload "$VERSION" "${files[@]}" --clobber
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installers-${{ matrix.os }}
+          path: |
+            desktop/release/*.dmg
+            desktop/release/*.exe
+          if-no-files-found: error
+
+  # Published once both are built, so a release always has both (the apps skip one without theirs).
+  release:
+    needs: [version, build]
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.version.outputs.tag }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: installers
+          merge-multiple: true
+      - run: |
+          subject=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA" -q '.commit.message' | head -1)
+          gh release create "$VERSION" installers/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "Jobrx ${VERSION#desktop-v}" --notes "Built from ${GITHUB_SHA::7}: ${subject}"

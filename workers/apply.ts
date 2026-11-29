@@ -275,6 +275,7 @@ async function main() {
     // app (which starts it again after a restart; its own updates come with the app).
     autoUpdate: DESKTOP || (process.env.APPLY_SUPERVISED === "1" && env.APPLY_SELF_UPDATE === "1"),
     updateBlocked: null,
+    ...(DESKTOP && process.env.JOBRX_APP_VERSION ? { appVersion: process.env.JOBRX_APP_VERSION } : {}),
   };
   let lastReport = 0;
   /** Reports it's running (once a minute), noticing when the folder's code moved on since it started. */

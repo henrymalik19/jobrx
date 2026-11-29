@@ -16,8 +16,8 @@ const APP_URL = process.env.JOBRX_APP_URL ?? "https://jobrx.ai";
 /** Where new versions are published (GitHub Releases tagged desktop-v1.2.3). */
 const RELEASES = "https://api.github.com/repos/henrymalik19/jobrx/releases?per_page=20";
 const TAG_PREFIX = "desktop-v";
-/** How often it looks for a newer version. */
-const UPDATE_CHECK_MS = 6 * 60 * 60_000;
+/** How often it looks for a newer version (each push that changes the runner releases one). */
+const UPDATE_CHECK_MS = 60 * 60_000;
 /** More runner restarts than this in 10 minutes means something is wrong: it stops and says so. */
 const MAX_RESTARTS = 3;
 /** How much of the runner's log the Log window keeps. */
@@ -195,6 +195,7 @@ async function startRunner() {
       JOBRX_DATA_DIR: dataDir(),
       JOBRX_VERSION: __BUILD_SHA__,
       JOBRX_VERSION_MESSAGE: __BUILD_MESSAGE__,
+      JOBRX_APP_VERSION: app.getVersion(),
       SUPABASE_URL: config.supabaseUrl,
       SUPABASE_ANON_KEY: config.supabaseAnonKey,
       APPLY_APP_URL: APP_URL,

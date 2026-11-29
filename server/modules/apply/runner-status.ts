@@ -33,6 +33,8 @@ export const runnerStatusSchema = z.object({
   paused: z.boolean().optional(),
   /** LinkedIn paused from the app. */
   linkedinPaused: z.boolean().optional(),
+  /** The desktop app's version (0.1.3) when it runs in the app; absent from a runner started from the repo. */
+  appVersion: z.string().optional(),
 });
 /** One report, as saved. */
 export type RunnerStatus = z.infer<typeof runnerStatusSchema>;
