@@ -5,6 +5,7 @@
 // in short bursts, so a long essay doesn't take minutes. Nothing here tries to defeat a check: it
 // only avoids looking like a script.
 import type { Locator, Page } from "playwright-core";
+import { sameText } from "@/server/modules/apply/fill-plan";
 
 /** How fast to fill: per-key delay and pause between fields (ms, min and max), and how much of a long answer is typed key by key. */
 export type Pace = { keyMs: [number, number]; fieldPauseMs: [number, number]; typedChars: number; burstChars: number };
@@ -34,10 +35,12 @@ async function keys(page: Page, text: string, pace: Pace): Promise<void> {
 
 /**
  * Scrolls to a text box, clicks it, clears what's there and types `text` like a person: key by key,
- * then (past `typedChars`) in short bursts with a pause after each.
+ * then (past `typedChars`) in short bursts with a pause after each. A box that already shows `text`
+ * (the site filled it from the resume, say) is left alone rather than cleared and typed again.
  */
 export async function typeInto(input: Locator, text: string, pace: Pace): Promise<void> {
   const page = input.page();
+  if (sameText(await input.inputValue().catch(() => ""), text)) return;
   await input.scrollIntoViewIfNeeded().catch(() => undefined);
   await input.click();
   // Whatever is there (a site's own guess from the resume, say) goes first.

@@ -3,8 +3,8 @@
 // cards[<id>][field0], eeo[gender], …), selects are real <select>s, and choices are radios or
 // checkboxes whose value is the option's text. Lever reads an uploaded resume and fills name, email,
 // phone, company and location from it a few seconds later, so the resume is attached first and the
-// driver waits for that to finish before anything else is filled; every field is then filled and
-// checked over whatever Lever guessed. Never touches CAPTCHAs: it only reports them.
+// driver waits for that to finish before anything else is filled; then only the fields Lever left
+// empty or got wrong are filled, and a field already showing the right answer is left alone. Never touches CAPTCHAs: it only reports them.
 import type { Page } from "playwright-core";
 import type { FormDriver } from "@/server/modules/apply/apply.service";
 import { DECLINE } from "@/server/integrations/ats/forms";
@@ -15,7 +15,8 @@ import { clickSubmit } from "./submit";
 
 const norm = (s: string) => s.replace(/\s+/g, " ").trim().toLowerCase();
 const byName = (name: string) => `[name=${JSON.stringify(name)}]`;
-const CONFIRMED = /application (has been |was )?(successfully )?(received|submitted)|thank(s| you) for (applying|your application)/i;
+const REFUSED = /there was an error verifying your application[^\n]*/i;
+const CONFIRMED =/application (has been |was )?(successfully )?(received|submitted)|thank(s| you) for (applying|your application)/i;
 
 /**
  * A FormDriver for one Lever tab.
@@ -49,6 +50,10 @@ export function leverDriver(page: Page, formTimeoutMs = 15_000, analysisTimeoutM
 
   /** Picks a place, trying again if a suggestion list closed early (Lever re-renders the box now and then). */
   async function pickPlace(value: string): Promise<boolean> {
+    // Lever often picked the place itself from the resume: keep a right pick rather than search again.
+    const shown = await form.locator(byName("location")).inputValue().catch(() => "");
+    const chosen = await form.locator(byName("selectedLocation")).inputValue().catch(() => "");
+    if (chosen && norm(shown).startsWith(norm(value))) return true;
     for (let attempt = 0; attempt < 3; attempt++) if (await pickPlaceOnce(value)) return true;
     return false;
   }
@@ -81,6 +86,7 @@ export function leverDriver(page: Page, formTimeoutMs = 15_000, analysisTimeoutM
     if ((await select.count()) > 0) {
       const options = (await select.locator("option").allTextContents()).map((t) => t.trim()).filter((t) => t && wanted(t));
       if (options.length === 0) return false;
+      if (wanted(((await select.locator("option:checked").textContent()) ?? "").trim())) return true;
       await select.selectOption({ label: options[0] });
       return wanted(((await select.locator("option:checked").textContent()) ?? "").trim());
     }
@@ -187,6 +193,13 @@ export function leverDriver(page: Page, formTimeoutMs = 15_000, analysisTimeoutM
       if (!thanks && (await form.count().catch(() => 1)) > 0) return null;
       const text = await page.locator("body").innerText().catch(() => "");
       return thanks || CONFIRMED.test(text) ? text.trim() : null;
+    },
+
+    async refused() {
+      // Its invisible check turned the submission down: the form comes back with a banner on top.
+      if (page.isClosed()) return null;
+      const text = await page.locator("body").innerText().catch(() => "");
+      return REFUSED.exec(text)?.[0]?.trim() ?? null;
     },
 
     async submit() {

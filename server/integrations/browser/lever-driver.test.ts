@@ -68,6 +68,24 @@ describe.skipIf(!browser)("leverDriver", () => {
     expect(await driver.has!("name")).toBe(true);
   }, 60_000);
 
+  it("leaves fields the resume already filled correctly as they are", async () => {
+    const driver = leverDriver(page, 15_000, 45_000, INSTANT);
+    await driver.open(FIXTURE);
+    expect(await driver.fill(step({ kind: "resume", fieldName: "resume" }), resume)).toBe(true);
+    // Count edits to the fields from here on: a field typed over again fires input events.
+    await page.evaluate(() => {
+      const w = window as unknown as { edits: string[] };
+      w.edits = [];
+      for (const n of ["name", "email", "location"]) document.querySelector(`[name="${n}"]`)!.addEventListener("input", () => w.edits.push(n));
+    });
+    expect(await driver.fill(step({ kind: "text", fieldName: "email", value: "jordan.sample@example.com" }), resume)).toBe(true);
+    expect(await driver.fill(step({ kind: "text", fieldName: "location", value: "Denver, CO" }), resume)).toBe(true);
+    expect(await driver.fill(step({ kind: "text", fieldName: "name", value: "Ada Lovelace" }), resume)).toBe(true);
+    expect(await page.evaluate(() => (window as unknown as { edits: string[] }).edits)).toEqual(expect.not.arrayContaining(["email", "location"]));
+    expect(await page.evaluate(() => (window as unknown as { edits: string[] }).edits)).toContain("name");
+    expect(await page.inputValue('[name="location"]')).toBe("Denver, CO, USA");
+  }, 60_000);
+
   it("submits and reads the thank-you page", async () => {
     const driver = leverDriver(page, 15_000, 45_000, INSTANT);
     await driver.open(FIXTURE);
@@ -79,5 +97,13 @@ describe.skipIf(!browser)("leverDriver", () => {
     await driver.submit();
     await page.waitForSelector("text=Application submitted");
     expect(await driver.confirmation()).toMatch(/Application submitted/);
+    expect(await driver.refused?.()).toBeNull();
   }, 30_000);
+
+  it("reads the banner when Lever won't verify a submission", async () => {
+    const driver = leverDriver(page, 15_000, 45_000, INSTANT);
+    await page.setContent('<div class="application-error">✱ There was an error verifying your application. Please try again.</div><form id="application-form"><input name="email"></form>');
+    expect(await driver.refused?.()).toBe("There was an error verifying your application. Please try again.");
+    expect(await driver.confirmation()).toBeNull();
+  });
 });
