@@ -12,6 +12,7 @@ import { saveLinkedInJobs, type LinkedInJob } from "@/server/modules/discovery/l
 import { prepareJob } from "@/server/modules/prepare/prepare.service";
 import { saveFormQuestions } from "@/server/modules/apply/form-questions";
 import { answerQuestions } from "@/server/modules/applications/applications.service";
+import { claimLinkedInSearch, lastLinkedInSearch, searchDue, setLinkedInSearch } from "@/server/modules/discovery/linkedin-search-turn";
 import type {} from "./setup";
 import { testUser } from "./users";
 
@@ -42,6 +43,31 @@ afterAll(async () => {
 });
 
 describe("LinkedIn jobs", () => {
+  it("is searched by one runner at a time: whichever takes the turn first; one that can't search puts it back", async () => {
+    const t0 = new Date("2026-12-01T00:00:00Z");
+    // Never searched: due, and of two runners asking at once one gets it.
+    const first = await lastLinkedInSearch(db, userId);
+    expect(searchDue(first, t0)).toBe(true);
+    const got = await Promise.all([claimLinkedInSearch(db, userId, "mac", first, t0), claimLinkedInSearch(db, userId, "pc", first, t0)]);
+    expect(got.filter(Boolean)).toHaveLength(1);
+    // Taken: not due again for 6 hours, and the same turn can't be taken twice.
+    const taken = await lastLinkedInSearch(db, userId);
+    expect(taken.lastSearch).toBe(t0.toISOString());
+    expect(searchDue(taken, new Date(t0.getTime() + 60 * 60_000))).toBe(false);
+    expect(await claimLinkedInSearch(db, userId, "pc", first, t0)).toBe(false);
+    // 7 hours on, both see it due: again only one gets it.
+    const t1 = new Date(t0.getTime() + 7 * 60 * 60_000);
+    expect(searchDue(taken, t1)).toBe(true);
+    const again = await Promise.all([claimLinkedInSearch(db, userId, "mac", taken, t1), claimLinkedInSearch(db, userId, "pc", taken, t1)]);
+    expect(again.filter(Boolean)).toHaveLength(1);
+    // The runner that got it is signed out: the time goes back, so the other can take it.
+    await setLinkedInSearch(db, userId, taken.lastSearch, taken.by ?? null);
+    const back = await lastLinkedInSearch(db, userId);
+    expect(back.lastSearch).toBe(t0.toISOString());
+    expect(await claimLinkedInSearch(db, userId, "pc", back, t1)).toBe(true);
+    expect((await lastLinkedInSearch(db, userId)).by).toBe("pc");
+  });
+
   it("saves each job under its company, which you then follow, once", async () => {
     const jobs = [job(ids[0], `knownco ${tag}`), job(ids[1], `Newco ${tag}`)];
     expect(await saveLinkedInJobs(db, userId, jobs)).toEqual({ inserted: 2, duplicates: 0 });

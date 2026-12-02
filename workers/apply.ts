@@ -26,6 +26,7 @@ import { leverDriver } from "@/server/integrations/browser/lever-driver";
 import { linkedinDriver } from "@/server/integrations/browser/linkedin-driver";
 import { linkedinBlocked, searchLinkedIn, searchWindowHours } from "@/server/integrations/browser/linkedin-search";
 import { getJobFilter, getMatchCriteria } from "@/server/modules/criteria/criteria.service";
+import { claimLinkedInSearch, lastLinkedInSearch, LINKEDIN_SEARCH_MS, searchDue, setLinkedInSearch } from "@/server/modules/discovery/linkedin-search-turn";
 import { notify, relayPushesThrough } from "@/server/modules/notifications/in-app";
 import { LIVE_SHOT_MS, liveViewWanted, removeLiveShot, uploadLiveShot } from "@/server/modules/apply/live-view";
 import type { LinkedInJob } from "@/server/modules/discovery/linkedin-jobs";
@@ -69,10 +70,6 @@ const POLL_MS = 20_000;
 const UPDATE_CHECK_MS = 10 * 60_000;
 /** How many applications can be open at once: one filling, the rest filled and waiting for you. */
 const MAX_OPEN = 4;
-/** How often LinkedIn is searched for new Easy Apply jobs (when it's on): as often as discovery checks the boards. */
-const LINKEDIN_SEARCH_MS = 6 * 60 * 60_000;
-/** When LinkedIn was last searched, kept across restarts (delete it to search on the next start). */
-const LINKEDIN_SEARCH_FILE = path.join(DATA, "linkedin-search.json");
 /** The most new LinkedIn jobs read per role in a search (each of your first 3 target roles is searched). */
 const LINKEDIN_PER_ROLE = 15;
 /** How long a submitted tab stays open, so the thank-you page can be seen. */
@@ -419,10 +416,9 @@ async function main() {
   let linkedinPaused: string | null = null;
   /** LinkedIn's sign-in page, left open for you to sign in yourself; LinkedIn work goes on once you have. */
   let signInTab: Page | null = null;
-  let lastSearch = await readFile(LINKEDIN_SEARCH_FILE, "utf8")
-    .then((t) => Date.parse((JSON.parse(t) as { lastSearch?: string }).lastSearch ?? "") || 0)
-    .catch(() => 0);
-  if (linkedinOn && lastSearch) log(`linkedin: last searched ${new Date(lastSearch).toLocaleString()}; next search in about ${Math.max(0, Math.round((lastSearch + LINKEDIN_SEARCH_MS - Date.now()) / 60_000))} minutes`);
+  // LinkedIn is searched every 6 hours by whichever of your runners is free first (the time is shared, in the database).
+  const lastShared = linkedinOn ? await lastLinkedInSearch(db, userId).catch(() => null) : null;
+  if (lastShared?.lastSearch) log(`linkedin: last searched ${new Date(lastShared.lastSearch).toLocaleString()}${lastShared.by && lastShared.by !== runnerId ? " (by another runner)" : ""}; the next search, in about ${Math.max(0, Math.round((Date.parse(lastShared.lastSearch) + LINKEDIN_SEARCH_MS - Date.now()) / 60_000))} minutes, is done by whichever runner is free`);
   /** A LinkedIn search running in its own tab: not one of the open applications, and nothing waits for it. */
   let searching: Promise<void> | null = null;
   /** Stops all LinkedIn work and tells you why: a check is yours to deal with, never the runner's. */
@@ -443,8 +439,8 @@ async function main() {
       // Closed without signing in: asked again in a while, with a new search.
       signInTab = null;
       linkedinPaused = null;
-      lastSearch = Date.now() - LINKEDIN_SEARCH_MS + 10 * 60_000;
-      return log("linkedin: the sign-in tab was closed; trying again in 10 minutes");
+      await setLinkedInSearch(db, userId, new Date(Date.now() - LINKEDIN_SEARCH_MS + 10 * 60_000).toISOString(), runnerId).catch(() => undefined);
+      return log("linkedin: the sign-in tab was closed; searching again in 10 minutes (by whichever runner is free)");
     }
     const url = signInTab.url();
     // Still on the sign-in page, or a check while signing in (a code LinkedIn sent you): not yet.
@@ -453,7 +449,8 @@ async function main() {
     await signInTab.close().catch(() => undefined);
     signInTab = null;
     linkedinPaused = null;
-    lastSearch = 0;
+    // Searched right away (by this runner, most likely: it's free now).
+    await setLinkedInSearch(db, userId, null).catch(() => undefined);
   };
   /** When LinkedIn forms were opened this run: going through one for its questions counts too. */
   const linkedinOpens: number[] = [];
@@ -761,13 +758,19 @@ async function main() {
       await checkSignIn();
       // Every 6 hours, when nothing on LinkedIn is open: new Easy Apply jobs for matching to score. It runs
       // alongside the applications (other sites go on filling); its tab isn't one of the MAX_OPEN open ones.
-      if (!searching && linkedinOn && !linkedinPaused && !control.linkedin_paused && !control.paused && Date.now() - lastSearch > LINKEDIN_SEARCH_MS && ![...openSources.values()].includes("linkedin")) {
-        const previous = lastSearch;
-        lastSearch = Date.now();
-        await writeFile(LINKEDIN_SEARCH_FILE, JSON.stringify({ lastSearch: new Date(lastSearch).toISOString() })).catch(() => undefined);
-        searching = searchForJobs(previous)
-          .catch((err) => log(`linkedin: search failed: ${(err as Error).message}`))
-          .finally(() => (searching = null));
+      // Taken only when this runner is free for it, and only if no other runner took it first.
+      if (!searching && linkedinOn && !linkedinPaused && !control.linkedin_paused && !control.paused && ![...openSources.values()].includes("linkedin")) {
+        const turn = await lastLinkedInSearch(db, userId).catch(() => null);
+        if (turn && searchDue(turn, new Date()) && (await claimLinkedInSearch(db, userId, runnerId, turn, new Date()).catch(() => false))) {
+          const previous = turn.lastSearch ? Date.parse(turn.lastSearch) : 0;
+          searching = searchForJobs(previous)
+            .catch((err) => log(`linkedin: search failed: ${(err as Error).message}`))
+            .then(async () => {
+              // Couldn't search here (signed out, a security check): the time goes back, so another runner can.
+              if (linkedinPaused) await setLinkedInSearch(db, userId, turn.lastSearch, turn.by ?? null).catch(() => undefined);
+            })
+            .finally(() => (searching = null));
+        }
       }
       if (ready.length === 0 && open.size === 0 && !searching) await closeIfIdle();
       await heartbeat();
