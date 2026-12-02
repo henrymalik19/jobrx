@@ -2,6 +2,7 @@ import "server-only";
 import { cookies } from "next/headers";
 import { connection } from "next/server";
 import { createServerClient } from "@supabase/ssr";
+import { meteredFetch } from "@/shared/egress-meter";
 import { serverEnv } from "@/shared/env";
 import type { Database } from "./database.types";
 import type { Db } from "./types";
@@ -18,6 +19,8 @@ export async function createUserClient(): Promise<Db> {
   const env = serverEnv();
   const cookieStore = await cookies();
   return createServerClient<Database>(env.SUPABASE_URL, env.SUPABASE_ANON_KEY, {
+    // Counts what it downloads (Supabase egress): a big answer is logged.
+    global: { fetch: meteredFetch("web") },
     cookies: {
       getAll: () => cookieStore.getAll(),
       setAll: (toSet) => {

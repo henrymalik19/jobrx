@@ -31,12 +31,14 @@ export type PrepareCandidate = {
 
 /**
  * A user's open jobs scored at or above `minScore`, best first, that have no
- * application yet (an application points back at the match it came from).
+ * application yet (an application points back at the match it came from). Without their descriptions
+ * (`description_md` is null): those are big, and most candidates are only counted, so the one being prepared
+ * gets its own with {@link jobDescription}.
  */
 export async function listPrepareCandidates(db: Db, userId: string, minScore: number, limit: number, skipCompanies: ReadonlySet<string> = new Set()): Promise<PrepareCandidate[]> {
   const res = await db
     .from("matches")
-    .select("id, score, applications(id), jobs!inner(id, title, company_name, company_id, source, external_id, description_md, location, closed_at, companies!inner(board_token))")
+    .select("id, score, applications(id), jobs!inner(id, title, company_name, company_id, source, external_id, location, closed_at, companies!inner(board_token))")
     .eq("user_id", userId)
     .eq("status", "scored")
     .gte("score", minScore)
@@ -54,8 +56,13 @@ export async function listPrepareCandidates(db: Db, userId: string, minScore: nu
     .slice(0, limit)
     .map((r) => {
       const { companies, ...rest } = r.jobs as unknown as JobEmbed;
-      return { matchId: r.id, score: r.score ?? 0, job: { ...rest, board_token: companies.board_token } };
+      return { matchId: r.id, score: r.score ?? 0, job: { ...rest, description_md: null, board_token: companies.board_token } };
     });
+}
+
+/** A job's description (markdown), read for the one job being prepared. */
+export async function jobDescription(db: Db, jobId: string): Promise<string | null> {
+  return unwrap(await db.from("jobs").select("description_md").eq("id", jobId).maybeSingle(), "read job description")?.description_md ?? null;
 }
 
 /** A user's applications created since a moment (for the daily cap). */

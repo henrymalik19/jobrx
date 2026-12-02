@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { createServerClient } from "@supabase/ssr";
 import { createServiceClient } from "@/server/db/service-client";
 import { isPublicPageLive } from "@/server/modules/public-page/public-page.service";
+import { meteredFetch } from "@/shared/egress-meter";
 import { serverEnv } from "@/shared/env";
 
 /**
@@ -30,6 +31,7 @@ export async function proxy(request: NextRequest) {
   let response = NextResponse.next({ request });
 
   const supabase = createServerClient(env.SUPABASE_URL, env.SUPABASE_ANON_KEY, {
+    global: { fetch: meteredFetch("web") },
     cookies: {
       getAll: () => request.cookies.getAll(),
       setAll: (toSet) => {

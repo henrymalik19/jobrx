@@ -4,6 +4,7 @@ import { createClient } from "@supabase/supabase-js";
 import type { Database } from "@/server/db/database.types";
 import type { Db } from "@/server/db/types";
 import { isActiveMember } from "@/server/auth/session";
+import { meteredFetch } from "@/shared/egress-meter";
 import { serverEnv } from "@/shared/env";
 
 /** The signed-in runner's database client and user, or a 401 response. */
@@ -12,7 +13,7 @@ export async function runnerUser(request: Request): Promise<{ db: Db; userId: st
   if (!token) return Response.json({ error: "sign in first" }, { status: 401 });
   const env = serverEnv();
   const db = createClient<Database>(env.SUPABASE_URL, env.SUPABASE_ANON_KEY, {
-    global: { headers: { Authorization: `Bearer ${token}` } },
+    global: { headers: { Authorization: `Bearer ${token}` }, fetch: meteredFetch("web") },
     auth: { persistSession: false, autoRefreshToken: false },
   }) as unknown as Db;
   const { data, error } = await db.auth.getUser(token);

@@ -63,6 +63,7 @@ import {
   noFormError,
   insertApplication,
   setPrepareError,
+  jobDescription,
   listPrepareCandidates,
   type NewQuestion,
   type PrepareCandidate,
@@ -592,6 +593,8 @@ export async function runPrepare(deps: PrepareDeps): Promise<{ runId: string; co
       }
       let result: Awaited<ReturnType<typeof prepareJob>>;
       try {
+        // Its description, now that it's being prepared (the candidate list leaves them out).
+        candidate.job.description_md ??= await jobDescription(db, candidate.job.id);
         result = await prepareJob(deps, candidate, ctx);
       } catch (err) {
         result = { status: "failed", flags: [], questions: [], error: err instanceof Error ? err.message : String(err) };
@@ -778,7 +781,9 @@ export async function recheckOpenQuestions(
   const [ctx, budget] = await Promise.all([loadRunContext(db, userId, now()), getMonthlySpend(db, userId, now())]);
   let query = db
     .from("applications")
-    .select("id, status, apply_step, job_id, jobs!inner(title, company_name, location, description_md), application_questions(*)")
+    // Without descriptions: only one sorted with Claude needs its own, read then (they're big, and this runs on
+    // every profile save).
+    .select("id, status, apply_step, job_id, jobs!inner(title, company_name, location), application_questions(*)")
     .eq("user_id", userId)
     .in("status", ["needs_input", "queued", "manual", "approved"]);
   if (opts.applicationIds) query = query.in("id", opts.applicationIds);
@@ -786,7 +791,7 @@ export async function recheckOpenQuestions(
   const { data, error } = await query;
   if (error) throw new Error(`list applications to recheck: ${error.message}`);
   type ApplicationQuestionRow = DbRow<"application_questions">;
-  type Row = { id: string; status: AppStatus; apply_step: string | null; job_id: string; jobs: { title: string; company_name: string; location: string | null; description_md: string | null }; application_questions: ApplicationQuestionRow[] };
+  type Row = { id: string; status: AppStatus; apply_step: string | null; job_id: string; jobs: { title: string; company_name: string; location: string | null }; application_questions: ApplicationQuestionRow[] };
   // An approved one the runner is filling right now is left alone.
   const all = ((data ?? []) as unknown as Row[]).filter((a) => !(a.status === "approved" && a.apply_step));
   const apps = all.filter((a) => a.application_questions.some((q) => isOpen(q) || isFromYou(q)));
@@ -847,7 +852,7 @@ export async function recheckOpenQuestions(
       const prompt = buildClassifyPrompt({
         catalog: [...ctx.questions.values()].map((t) => ({ key: t.key, label: t.label, answer_type: t.answer_type })),
         facts: ctx.facts,
-        posting: { title: app.jobs.title, company_name: app.jobs.company_name, text: app.jobs.description_md ?? "" },
+        posting: { title: app.jobs.title, company_name: app.jobs.company_name, text: (await jobDescription(db, app.job_id)) ?? "" },
         questions: unknown.map(({ row, q }) => ({ index: row._index, label: q.label, description: q.description, fieldType: q.fieldType, options: q.options.map((o) => o.label), required: q.required })),
       });
       const output = await callWithRetry(deps, deps.call!, "classify", app.job_id, { ...prompt, schema: classifyOutputSchema, maxTokens: 6000 }, ctx.spend);

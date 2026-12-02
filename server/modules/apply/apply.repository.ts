@@ -28,19 +28,42 @@ type Joined = Omit<ApplyJob, "job" | "questions" | "resume"> & {
   resumes: { pdf_path: string | null; sha256: string | null }[] | { pdf_path: string | null; sha256: string | null } | null;
 };
 
-/** Approved applications on these ATSs that the runner hasn't started, oldest approval first. */
-export async function listReadyToApply(db: Db, userId: string, ats: readonly string[]): Promise<ApplyJob[]> {
+/** An approved application waiting for the runner, as its poll sees it: which one, and its site. */
+export type ReadyBrief = { id: string; job: { source: string } };
+
+/**
+ * Approved applications on these ATSs that the runner hasn't started, oldest approval first: just their ids and
+ * sites. The runner asks every 20 seconds, so this stays small; {@link listReadyToApply} reads the one it starts.
+ */
+export async function listReadyBriefs(db: Db, userId: string, ats: readonly string[]): Promise<ReadyBrief[]> {
   const rows = unwrap(
     await db
       .from("applications")
-      .select("id, user_id, job_id, jobs!inner(title, company_name, source, external_id, companies(board_token)), application_questions(*), resumes(pdf_path, sha256)")
+      .select("id, jobs!inner(source)")
       .eq("user_id", userId)
       .eq("status", "approved")
       .is("apply_step", null)
       .in("jobs.source", [...ats])
       .order("approved_at", { ascending: true }),
     "list applications ready to apply",
-  ) as unknown as Joined[];
+  ) as unknown as { id: string; jobs: { source: string } }[];
+  return rows.map((r) => ({ id: r.id, job: { source: r.jobs.source } }));
+}
+
+/**
+ * Approved applications on these ATSs that the runner hasn't started, oldest approval first, with their questions
+ * and resume (`ids`: only these).
+ */
+export async function listReadyToApply(db: Db, userId: string, ats: readonly string[], ids?: string[]): Promise<ApplyJob[]> {
+  let query = db
+    .from("applications")
+    .select("id, user_id, job_id, jobs!inner(title, company_name, source, external_id, companies(board_token)), application_questions(*), resumes(pdf_path, sha256)")
+    .eq("user_id", userId)
+    .eq("status", "approved")
+    .is("apply_step", null)
+    .in("jobs.source", [...ats]);
+  if (ids) query = query.in("id", ids);
+  const rows = unwrap(await query.order("approved_at", { ascending: true }), "list applications ready to apply") as unknown as Joined[];
   return rows.map(({ jobs, application_questions, resumes, ...app }) => ({
     ...app,
     job: { title: jobs.title, company_name: jobs.company_name, source: jobs.source, external_id: jobs.external_id, board_token: jobs.companies?.board_token ?? null },

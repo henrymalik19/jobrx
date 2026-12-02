@@ -1,4 +1,5 @@
 import { createClient } from "@supabase/supabase-js";
+import { meteredFetch } from "@/shared/egress-meter";
 import type { WorkerEnv } from "@/shared/env";
 import type { Database } from "./database.types";
 import type { Db } from "./types";
@@ -15,5 +16,7 @@ import type { Db } from "./types";
 export function createServiceClient(env: WorkerEnv): Db {
   return createClient<Database>(env.SUPABASE_URL, env.SUPABASE_SERVICE_ROLE_KEY, {
     auth: { persistSession: false, autoRefreshToken: false },
+    // Counts what it downloads (Supabase egress); on Vercel it's the web app.
+    global: { fetch: meteredFetch(process.env.VERCEL ? "web" : "worker") },
   });
 }

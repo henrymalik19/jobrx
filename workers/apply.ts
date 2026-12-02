@@ -31,13 +31,14 @@ import type { LinkedInJob } from "@/server/modules/discovery/linkedin-jobs";
 import { recordRun } from "@/server/integrations/browser/run-recorder";
 import { codeInbox, imapReader } from "@/server/integrations/email/code-inbox";
 import { readForwarded } from "@/server/modules/inbound/inbound.service";
-import { listReadyToApply } from "@/server/modules/apply/apply.repository";
+import { listReadyBriefs, listReadyToApply } from "@/server/modules/apply/apply.repository";
 import { greenhouseExtras, type HomePlace, type Schooling, type WorkRole } from "@/server/modules/apply/fill-plan";
 import { usStateName } from "@/server/modules/criteria/places";
 import { APPLY_ATS, applyOne, handBackUnfinished, type ApplyDeps } from "@/server/modules/apply/apply.service";
 import { saveApplyRun, type RunFile } from "@/server/modules/apply/apply-runs";
 import { parseApplyEnv } from "@/shared/env";
 import { shortSha } from "@/shared/version";
+import { egressSummary, meteredFetch } from "@/shared/egress-meter";
 import { reportRunnerStatus, type RunnerStatus } from "@/server/modules/apply/runner-status";
 import { CONTROL_POLL_MS, getRunnerControl, setRunnerPaused, newFills, newFormActions, reportLeftFields, restartAsked, runnerControlSchema, type FormAction, type LeftField, type RunnerControl } from "@/server/modules/apply/runner-control";
 import { checkForUpdate, pullUpdate, RESTART_EXIT } from "./apply-update";
@@ -193,7 +194,10 @@ async function main() {
   const env = parseApplyEnv(process.env);
   const db: Db = createClient<Database>(env.SUPABASE_URL, env.SUPABASE_ANON_KEY, {
     auth: { storage: fileStorage(), persistSession: true, autoRefreshToken: true, storageKey: "apply-runner" },
+    // Counts what it downloads (Supabase egress): a big answer is logged, and the totals every hour.
+    global: { fetch: meteredFetch("runner", log) },
   });
+  setInterval(() => egressSummary().forEach((line) => log(line)), 60 * 60_000).unref();
   const userId = await signIn(db);
   const { name, email, home, school, role } = await profileBasics(db, userId);
   // Required fields a form still has empty: the web app answers them from your profile with Claude.
@@ -688,17 +692,24 @@ async function main() {
     try {
       // LinkedIn applications wait while LinkedIn is off, paused, one is open, or a cap is reached.
       const linkedinOk = await linkedinMayStart();
-      const ready = (await listReadyToApply(db, userId, APPLY_ATS)).filter((a) => !open.has(a.id) && (a.job.source !== "linkedin" || linkedinOk));
+      // Only ids and sites every poll; the one started is read in full (its questions are big).
+      const ready = (await listReadyBriefs(db, userId, APPLY_ATS)).filter((a) => !open.has(a.id) && (a.job.source !== "linkedin" || linkedinOk));
       let linkedinStarted = false;
-      for (const app of ready) {
+      for (const brief of ready) {
         // An update waiting: no new ones, so what's open finishes and it restarts (with more always ready, it never would).
         if (stopping || update || control.paused || open.size >= MAX_OPEN) break;
-        if (app.job.source === "linkedin" && linkedinStarted) continue;
+        if (brief.job.source === "linkedin" && linkedinStarted) continue;
         // Waits for the form being filled to be filled; the ones waiting for you don't hold this up.
         const endTurn = await fillTurn();
         if (stopping) {
           endTurn();
           break;
+        }
+        // Read in full now; gone meanwhile (skipped, or started elsewhere): on to the next.
+        const app = (await listReadyToApply(db, userId, APPLY_ATS, [brief.id]).catch(() => []))[0];
+        if (!app) {
+          endTurn();
+          continue;
         }
         open.add(app.id);
         openSources.set(app.id, app.job.source);

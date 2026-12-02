@@ -12,6 +12,7 @@ import { listUsers, type User } from "@/server/modules/users/users.service";
 import { JOBRX_FROM } from "@/server/integrations/email/app-mail";
 import { readInbox, type InboxConfig, type InboxMail } from "@/server/integrations/email/inbox";
 import { readForwarded } from "@/server/modules/inbound/inbound.service";
+import { egressSummary } from "@/shared/egress-meter";
 
 /** One stage: what it does for one user, and the variables it needs (any one of them). */
 type Stage = { name: string; needs?: string[]; run: (db: Db, userId: string, user: User) => Promise<{ counts: unknown }> };
@@ -104,5 +105,7 @@ export async function runStages(db: Db, stages: Stage[]): Promise<boolean> {
       }
     }
   }
+  // What this run downloaded from Supabase, the biggest first.
+  for (const line of egressSummary()) console.log(line);
   return ok;
 }
