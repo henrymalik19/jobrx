@@ -13,7 +13,8 @@ import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 import { createClient } from "@supabase/supabase-js";
 import type { Db } from "@/server/db/types";
 import { IllegalTransitionError, listUserMoves, moveApplication } from "@/server/modules/applications/applications.service";
-import { listReadyToApply, setApplyStep } from "@/server/modules/apply/apply.repository";
+import { claimApplication, listReadyBriefs, listReadyToApply, setApplyStep } from "@/server/modules/apply/apply.repository";
+import { listRunnerStatuses, otherRunnersRunning, reportRunnerStatus } from "@/server/modules/apply/runner-status";
 import { applyOne, handBackUnfinished, retryApply, setPlatformMode, STOPPED_NOTE, type FormDriver, type OpenField, type PageQuestion, type QuestionToAsk } from "@/server/modules/apply/apply.service";
 import type { FieldAnswer } from "@/server/modules/apply/field-mapping";
 import { markPostingClosed } from "@/server/modules/apply/posting-closed";
@@ -416,6 +417,48 @@ describe("apply runner", () => {
     expect((await app(idle)).status).toBe("approved");
     await retryApply(db, userId, id);
     expect((await app(id)).status).toBe("approved");
+  });
+
+  it("with several runners: only one claims an application, and each hands back only its own", async () => {
+    const id = await addApproved("claimed");
+    // Two runners asking at once: exactly one gets it.
+    const got = await Promise.all([claimApplication(db, id), claimApplication(db, id)]);
+    expect(got.filter(Boolean)).toHaveLength(1);
+    expect((await app(id)).apply_step).toBe("filling");
+    // Claimed, it's off the poll's list but readable in full by id.
+    expect((await listReadyBriefs(db, userId, ["greenhouse"])).map((a) => a.id)).not.toContain(id);
+    expect((await listReadyToApply(db, userId, ["greenhouse"], [id])).map((a) => a.id)).toEqual([id]);
+
+    const mine = await addApproved("mine");
+    await setApplyStep(db, mine, "waiting_for_you", "Filled.");
+    // A runner starting leaves another running runner's open form, and anything taken just now.
+    expect(await handBackUnfinished(db, userId, { only: [id, mine], othersOpen: new Set([id]), changedBefore: new Date(Date.now() - 60_000) })).toBe(0);
+    expect(await handBackUnfinished(db, userId, { only: [id, mine], othersOpen: new Set([id]) })).toBe(1);
+    expect((await app(mine)).status).toBe("manual");
+    expect((await app(id)).apply_step).toBe("filling");
+    // A runner stopping hands back only its own.
+    expect(await handBackUnfinished(db, userId, { only: [id] })).toBe(1);
+    expect((await app(id)).status).toBe("manual");
+  });
+
+  it("lists each runner's report, and says which others are running", async () => {
+    const now = new Date();
+    const base = { version: "abc", message: "", localChanges: false, startedAt: now.toISOString(), seenAt: now.toISOString(), behind: false, stoppedAt: null };
+    const a = `test-${tag}-a`;
+    const b = `test-${tag}-b`;
+    await reportRunnerStatus(db, userId, { ...base, runnerId: a, machine: "MacBook", open: ["x"] });
+    await reportRunnerStatus(db, userId, { ...base, runnerId: b, machine: "Desktop-PC" });
+    await reportRunnerStatus(db, userId, { ...base, runnerId: `test-${tag}-c`, machine: "Old", seenAt: new Date(now.getTime() - 10 * 60_000).toISOString() });
+    try {
+      const machines = (await listRunnerStatuses(db, userId, now)).map((s) => s.machine);
+      expect(machines).toEqual(expect.arrayContaining(["MacBook", "Desktop-PC", "Old"]));
+      const others = await otherRunnersRunning(db, userId, a, now);
+      expect(others.map((s) => s.machine)).toContain("Desktop-PC");
+      expect(others.map((s) => s.machine)).not.toContain("MacBook");
+      expect(others.map((s) => s.machine)).not.toContain("Old");
+    } finally {
+      await db.from("user_settings").delete().eq("user_id", userId).like("key", `apply_runner:test-${tag}-%`);
+    }
   });
 
   it("uploads a run record and shows it back, with any emailed code blanked", async () => {

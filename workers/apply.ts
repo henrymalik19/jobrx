@@ -11,7 +11,8 @@
 // Forms are filled one at a time, each in its own tab; a filled one waits there for you
 // while the next is filled, up to MAX_OPEN at once, so one you haven't got to blocks nothing.
 import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { randomUUID } from "node:crypto";
+import { hostname, tmpdir } from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline/promises";
 import { Writable } from "node:stream";
@@ -31,7 +32,7 @@ import type { LinkedInJob } from "@/server/modules/discovery/linkedin-jobs";
 import { recordRun } from "@/server/integrations/browser/run-recorder";
 import { codeInbox, imapReader } from "@/server/integrations/email/code-inbox";
 import { readForwarded } from "@/server/modules/inbound/inbound.service";
-import { listReadyBriefs, listReadyToApply } from "@/server/modules/apply/apply.repository";
+import { claimApplication, listReadyBriefs, listReadyToApply, setApplyStep } from "@/server/modules/apply/apply.repository";
 import { greenhouseExtras, type HomePlace, type Schooling, type WorkRole } from "@/server/modules/apply/fill-plan";
 import { usStateName } from "@/server/modules/criteria/places";
 import { APPLY_ATS, applyOne, handBackUnfinished, type ApplyDeps } from "@/server/modules/apply/apply.service";
@@ -39,10 +40,10 @@ import { saveApplyRun, type RunFile } from "@/server/modules/apply/apply-runs";
 import { parseApplyEnv } from "@/shared/env";
 import { shortSha } from "@/shared/version";
 import { egressSummary, meteredFetch } from "@/shared/egress-meter";
-import { reportRunnerStatus, type RunnerStatus } from "@/server/modules/apply/runner-status";
+import { MAX_RUNNERS, otherRunnersRunning, reportRunnerStatus, type RunnerStatus } from "@/server/modules/apply/runner-status";
 import { CONTROL_POLL_MS, getRunnerControl, setRunnerPaused, newFills, newFormActions, reportLeftFields, restartAsked, runnerControlSchema, type FormAction, type LeftField, type RunnerControl } from "@/server/modules/apply/runner-control";
 import { checkForUpdate, pullUpdate, RESTART_EXIT } from "./apply-update";
-import { desktopPort, SIGNED_OUT_EXIT, type RunnerMessage, type WaitingForm } from "./runner-messages";
+import { desktopPort, SIGNED_OUT_EXIT, TOO_MANY_EXIT, type RunnerMessage, type WaitingForm } from "./runner-messages";
 import { execFileSync } from "node:child_process";
 
 /** Started by the desktop app (desktop/), which signs you in, restarts it and updates it: no git, no terminal. */
@@ -82,6 +83,17 @@ const log = (line: string) => {
   if (port) tell({ type: "log", line: stamped });
   else console.log(stamped);
 };
+
+/** This runner's id, made once and kept on this computer (runners on several computers each have their own). */
+async function ownRunnerId(): Promise<string> {
+  const file = path.join(DATA, "runner-id");
+  const kept = (await readFile(file, "utf8").catch(() => "")).trim();
+  if (kept) return kept;
+  const id = randomUUID();
+  await mkdir(DATA, { recursive: true });
+  await writeFile(file, id);
+  return id;
+}
 
 /** Supabase auth storage backed by one JSON file, so the session survives restarts. */
 function fileStorage() {
@@ -199,6 +211,16 @@ async function main() {
   });
   setInterval(() => egressSummary().forEach((line) => log(line)), 60 * 60_000).unref();
   const userId = await signIn(db);
+  // Several runners can run (one per computer), up to MAX_RUNNERS: one more stops here and says which are running.
+  const runnerId = await ownRunnerId();
+  const machine = hostname();
+  const others = await otherRunnersRunning(db, userId, runnerId).catch(() => []);
+  if (others.length >= MAX_RUNNERS) {
+    const why = `${others.length} runners are already running on your account, the most there can be (${others.map((o) => o.machine ?? "an older one").join(", ")}). Quit one of them, then start this one again.`;
+    log(why);
+    tell({ type: "notice", title: "Runner not started", body: why });
+    process.exit(TOO_MANY_EXIT);
+  }
   const { name, email, home, school, role } = await profileBasics(db, userId);
   // Required fields a form still has empty: the web app answers them from your profile with Claude.
   /** Asks the app (signed in as you) for something only the server can do, like a Claude call. */
@@ -229,9 +251,14 @@ async function main() {
   };
   const uploadRun = (dir: string, app: { id: string; job: { title: string; company_name: string } }, startedAt: Date, outcome: string) =>
     uploadRunWith(db, { userId, userName: name }, dir, app, startedAt, outcome);
-  const stale = await handBackUnfinished(db, userId);
-  // Nothing is open yet: what an earlier run said was left on its forms is gone with them.
-  await reportLeftFields(db, userId, {}).catch(() => undefined);
+  // What an earlier run (or a crash) left mid-way goes to Runner stuck: not what another running runner has open,
+  // nor anything taken in the last 2 minutes (its runner may not have said so yet). A runner from before several
+  // could run doesn't say what it has open, so while one is running nothing is handed back here.
+  const stale = others.some((o) => !o.runnerId)
+    ? 0
+    : await handBackUnfinished(db, userId, { othersOpen: new Set(others.flatMap((o) => o.open ?? [])), changedBefore: new Date(Date.now() - 2 * 60_000) });
+  // Nothing is open yet: what an earlier run here said was left on its forms is gone with them.
+  await reportLeftFields(db, userId, {}, runnerId).catch(() => undefined);
   if (stale) log(`moved ${stale} application(s) an earlier run left mid-way to Runner stuck`);
 
   let browser: BrowserContext | null = null;
@@ -279,6 +306,9 @@ async function main() {
     // app (which starts it again after a restart; its own updates come with the app).
     autoUpdate: DESKTOP || (process.env.APPLY_SUPERVISED === "1" && env.APPLY_SELF_UPDATE === "1"),
     updateBlocked: null,
+    runnerId,
+    machine,
+    open: [],
     ...(DESKTOP && process.env.JOBRX_APP_VERSION ? { appVersion: process.env.JOBRX_APP_VERSION } : {}),
   };
   let lastReport = 0;
@@ -294,6 +324,7 @@ async function main() {
         : `the code changed since the runner started (now ${shortSha(now)}); restart it (Ctrl+C, then pnpm worker:apply) to run the new code`);
     }
     status.seenAt = new Date().toISOString();
+    status.open = [...open];
     status.paused = control.paused;
     status.linkedinPaused = control.linkedin_paused;
     await reportRunnerStatus(db, userId, status).catch(() => undefined);
@@ -345,9 +376,9 @@ async function main() {
    */
   const shutdown = async (why: string, code = 0) => {
     stopping = true;
-    // (Any an earlier run left mid-way are moved too, quietly: the count below says what moved.)
     log(open.size ? `${why}: moving ${open.size === 1 ? "the open application" : `the ${open.size} open applications`} to Runner stuck` : why);
-    const moved = await handBackUnfinished(db, userId).catch((err) => {
+    // Only its own: other runners' forms stay with them.
+    const moved = await handBackUnfinished(db, userId, { only: open }).catch((err) => {
       log(`couldn't hand back: ${(err as Error).message}`);
       return 0;
     });
@@ -532,7 +563,7 @@ async function main() {
   const fills = new Map<string, Record<string, string[]>>();
   /** What's empty on each waiting form, for the app to ask (the runner is the only one that writes it). */
   const leftByForm = new Map<string, { fields: LeftField[]; at: string }>();
-  const saveLeft = () => reportLeftFields(db, userId, Object.fromEntries(leftByForm)).catch((err) => log(`couldn't tell the app what's left on the forms: ${(err as Error).message}`));
+  const saveLeft = () => reportLeftFields(db, userId, Object.fromEntries(leftByForm), runnerId).catch((err) => log(`couldn't tell the app what's left on the forms: ${(err as Error).message}`));
   let controlBusy = false;
   const controlTimer = setInterval(() => {
     if (controlBusy || stopping) return;
@@ -705,13 +736,21 @@ async function main() {
           endTurn();
           break;
         }
-        // Read in full now; gone meanwhile (skipped, or started elsewhere): on to the next.
+        // Taken for this runner first: another runner may be after it too, and only one gets it.
+        if (!(await claimApplication(db, brief.id).catch(() => false))) {
+          endTurn();
+          continue;
+        }
+        // Then read in full; gone meanwhile (skipped from the app): let go of it, on to the next.
         const app = (await listReadyToApply(db, userId, APPLY_ATS, [brief.id]).catch(() => []))[0];
         if (!app) {
+          await setApplyStep(db, brief.id, null, null).catch(() => undefined);
           endTurn();
           continue;
         }
         open.add(app.id);
+        // Said right away, so a runner starting now doesn't hand it back.
+        void reportRunnerStatus(db, userId, { ...status, seenAt: new Date().toISOString(), open: [...open] }).catch(() => undefined);
         openSources.set(app.id, app.job.source);
         if (app.job.source === "linkedin") {
           linkedinStarted = true;

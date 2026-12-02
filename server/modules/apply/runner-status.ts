@@ -1,12 +1,21 @@
-// What the apply runner on your computer reports about itself: the commit it runs, when it started, when it
+// What each apply runner on your computers reports about itself: the commit it runs, when it started, when it
 // was last seen, and whether the code on disk changed since it started (it runs what it loaded then, so a
-// pull or a push from that folder needs a restart). Shown on Settings next to the app's own version.
+// pull or a push from that folder needs a restart). Shown on Settings next to the app's own version. Each runner
+// reports under its own key (apply_runner:<its id>), so several can run at once, up to MAX_RUNNERS; one from
+// before that wrote apply_runner itself, and still counts.
 import { z } from "zod";
 import type { Db } from "@/server/db/types";
-import { getUserSetting, putUserSetting } from "@/server/modules/settings/settings.repository";
+import { check, unwrap } from "@/server/core/errors";
+import { putUserSetting } from "@/server/modules/settings/settings.repository";
 
-/** The user setting that holds it. */
+/** The user setting a runner from before several could run wrote; each now writes `apply_runner:<its id>`. */
 export const RUNNER_STATUS_KEY = "apply_runner";
+/** How many runners can run at once for one person; one more stops at start and says why. */
+export const MAX_RUNNERS = 3;
+/** A runner not seen for this long is left off Settings (and its row removed). */
+const FORGET_MS = 7 * 86_400_000;
+/** Where a runner reports (its own key; the old shared one without an id). */
+export const runnerStatusKey = (runnerId?: string) => (runnerId ? `${RUNNER_STATUS_KEY}:${runnerId}` : RUNNER_STATUS_KEY);
 /** Where the desktop app (the runner in your menu bar) is downloaded, for Mac and Windows. */
 export const DESKTOP_DOWNLOAD_URL = "https://github.com/henrymalik19/jobrx/releases/latest";
 /** The runner reports every minute while running: one not seen for longer than this isn't running. */
@@ -35,19 +44,47 @@ export const runnerStatusSchema = z.object({
   linkedinPaused: z.boolean().optional(),
   /** The desktop app's version (0.1.3) when it runs in the app; absent from a runner started from the repo. */
   appVersion: z.string().optional(),
+  /** This runner's id (kept on its computer), and that computer's name; absent from runners before several could run. */
+  runnerId: z.string().optional(),
+  machine: z.string().optional(),
+  /** The applications it has open (filling, or waiting for you): no other runner hands these back. */
+  open: z.array(z.string()).optional(),
 });
 /** One report, as saved. */
 export type RunnerStatus = z.infer<typeof runnerStatusSchema>;
 
-/** Saves what the runner reports. */
+/** Saves what a runner reports, under its own key. */
 export async function reportRunnerStatus(db: Db, userId: string, status: RunnerStatus): Promise<void> {
-  await putUserSetting(db, userId, RUNNER_STATUS_KEY, status);
+  await putUserSetting(db, userId, runnerStatusKey(status.runnerId), status);
 }
 
-/** The runner's last report, or null when it never reported. */
-export async function getRunnerStatus(db: Db, userId: string): Promise<RunnerStatus | null> {
-  const parsed = runnerStatusSchema.safeParse(await getUserSetting(db, userId, RUNNER_STATUS_KEY));
-  return parsed.success ? parsed.data : null;
+/** Every runner seen in the last week, the most recently seen first (older rows are removed). */
+export async function listRunnerStatuses(db: Db, userId: string, now = new Date()): Promise<RunnerStatus[]> {
+  const rows = unwrap(
+    await db.from("user_settings").select("key, value").eq("user_id", userId).or(`key.eq.${RUNNER_STATUS_KEY},key.like.${RUNNER_STATUS_KEY}:*`),
+    "list runners",
+  );
+  const all = rows.flatMap((r) => {
+    const parsed = runnerStatusSchema.safeParse(r.value);
+    return parsed.success ? [{ key: r.key, status: parsed.data }] : [];
+  });
+  const old = all.filter((r) => now.getTime() - new Date(r.status.seenAt).getTime() > FORGET_MS).map((r) => r.key);
+  if (old.length) check(await db.from("user_settings").delete().eq("user_id", userId).in("key", old), "forget old runners");
+  return all
+    .filter((r) => !old.includes(r.key))
+    .map((r) => r.status)
+    .sort((a, b) => b.seenAt.localeCompare(a.seenAt));
+}
+
+/** The runner seen last (running ones first), or null when none ever reported. */
+export async function getRunnerStatus(db: Db, userId: string, now = new Date()): Promise<RunnerStatus | null> {
+  const all = await listRunnerStatuses(db, userId, now);
+  return all.find((s) => runnerRunning(s, now)) ?? all[0] ?? null;
+}
+
+/** The other runners running now (not `runnerId`), for the limit and for what they have open. */
+export async function otherRunnersRunning(db: Db, userId: string, runnerId: string, now = new Date()): Promise<RunnerStatus[]> {
+  return (await listRunnerStatuses(db, userId, now)).filter((s) => s.runnerId !== runnerId && runnerRunning(s, now));
 }
 
 /** Whether the runner is running now, by its last report. */

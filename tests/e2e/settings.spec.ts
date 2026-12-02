@@ -9,6 +9,26 @@ test("opens Settings with the versions, and no sidebar version for a member", as
   await expect(page.locator("aside").getByRole("link", { name: /^v / })).toHaveCount(0);
 });
 
+test("lists each running runner by its computer", async ({ page }) => {
+  const db = localAdmin();
+  const now = new Date().toISOString();
+  const base = { version: "abc1234", message: "A commit", localChanges: false, startedAt: now, seenAt: now, behind: false, stoppedAt: null, autoUpdate: true };
+  await db.from("user_settings").upsert([
+    { user_id: E2E_USER.id, key: "apply_runner:e2e-mac", value: { ...base, runnerId: "e2e-mac", machine: "Malik-MacBook", appVersion: "0.1.2", open: ["a"] } },
+    { user_id: E2E_USER.id, key: "apply_runner:e2e-pc", value: { ...base, runnerId: "e2e-pc", machine: "DESKTOP-PC", appVersion: "0.1.2" } },
+  ]);
+  try {
+    await page.goto("/app/settings");
+    await expect(page.getByText("Malik-MacBook")).toBeVisible();
+    await expect(page.getByText("DESKTOP-PC")).toBeVisible();
+    await expect(page.getByText(/2 of at most 3 runners are running/)).toBeVisible();
+    await expect(page.getByText(/Desktop app 0\.1\.2 · Started .* · 1 open/)).toBeVisible();
+    if (process.env.E2E_SHOTS) await page.getByText("Versions", { exact: true }).locator("xpath=ancestor::*[@data-slot='card'][1]").screenshot({ path: `${process.env.E2E_SHOTS}/settings-runners.png` });
+  } finally {
+    await db.from("user_settings").delete().eq("user_id", E2E_USER.id).in("key", ["apply_runner:e2e-mac", "apply_runner:e2e-pc"]);
+  }
+});
+
 test("sets the daily email's time, sent to the address the member signs in with", async ({ page }) => {
   const db = localAdmin();
   try {

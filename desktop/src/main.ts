@@ -6,7 +6,7 @@ import path from "node:path";
 import { createClient } from "@supabase/supabase-js";
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, net, Notification, shell, Tray, utilityProcess, type MenuItemConstructorOptions, type UtilityProcess } from "electron";
 import { RESTART_EXIT } from "../../workers/apply-update";
-import { SIGNED_OUT_EXIT, type AppMessage, type RunnerMessage, type WaitingForm } from "../../workers/runner-messages";
+import { SIGNED_OUT_EXIT, TOO_MANY_EXIT, type AppMessage, type RunnerMessage, type WaitingForm } from "../../workers/runner-messages";
 
 declare const __BUILD_SHA__: string;
 declare const __BUILD_MESSAGE__: string;
@@ -224,6 +224,13 @@ async function onExit(code: number) {
     return refreshMenu();
   }
   if (code === RESTART_EXIT || why === "linkedin") return void startRunner();
+  // The most runners are running on the account already: it said which (a notification); tried again in 5 minutes.
+  if (code === TOO_MANY_EXIT) {
+    phase = { kind: "failed", why: "Too many runners: quit one on another computer" };
+    refreshMenu();
+    setTimeout(() => phase.kind === "failed" && void startRunner(), 5 * 60_000);
+    return;
+  }
   // Anything else is a failure: started again a few times, then left for you.
   const now = Date.now();
   restarts.push(now);
@@ -384,7 +391,7 @@ function statusLine(): string {
     case "stopped":
       return "Stopped";
     case "failed":
-      return "Stopped: something went wrong (see Log)";
+      return phase.why.startsWith("Too many runners") ? `Stopped: ${phase.why}` : "Stopped: something went wrong (see Log)";
     case "running": {
       const s = phase.state;
       if (!s) return "Running";

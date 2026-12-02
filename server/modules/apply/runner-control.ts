@@ -140,15 +140,24 @@ export const leftFieldSchema = z.object({
 export type LeftField = z.infer<typeof leftFieldSchema>;
 const runnerLeftSchema = z.record(z.string(), z.object({ fields: z.array(leftFieldSchema), at: z.string() }));
 
-/** The empty boxes on each waiting form, by application id (as the runner last said). */
+/** The empty boxes on each waiting form, by application id, from every runner (each says what's on its own forms). */
 export async function getLeftFields(db: Db, userId: string): Promise<Record<string, { fields: LeftField[]; at: string }>> {
-  const parsed = runnerLeftSchema.safeParse((await getUserSetting(db, userId, RUNNER_LEFT_KEY)) ?? {});
-  return parsed.success ? parsed.data : {};
+  const { data, error } = await db.from("user_settings").select("value").eq("user_id", userId).or(`key.eq.${RUNNER_LEFT_KEY},key.like.${RUNNER_LEFT_KEY}:*`);
+  if (error) throw new Error(`get left fields: ${error.message}`);
+  const out: Record<string, { fields: LeftField[]; at: string }> = {};
+  for (const row of data ?? []) {
+    const parsed = runnerLeftSchema.safeParse(row.value);
+    if (parsed.success) Object.assign(out, parsed.data);
+  }
+  return out;
 }
 
-/** The runner's side: saves what's empty on its waiting forms (all of them at once; a form not listed has nothing). */
-export async function reportLeftFields(db: Db, userId: string, left: Record<string, { fields: LeftField[]; at: string }>): Promise<void> {
-  await putUserSetting(db, userId, RUNNER_LEFT_KEY, left);
+/**
+ * A runner's side: saves what's empty on its waiting forms (all of them at once; a form not listed has nothing),
+ * under its own key (`runnerId`), so runners on several computers don't overwrite each other.
+ */
+export async function reportLeftFields(db: Db, userId: string, left: Record<string, { fields: LeftField[]; at: string }>, runnerId?: string): Promise<void> {
+  await putUserSetting(db, userId, runnerId ? `${RUNNER_LEFT_KEY}:${runnerId}` : RUNNER_LEFT_KEY, left);
 }
 
 /** Whether a restart was asked for after the runner started. */

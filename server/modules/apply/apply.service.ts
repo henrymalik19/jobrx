@@ -938,14 +938,26 @@ export const STOPPED_NOTE =
   "The apply runner was stopped before this was submitted. Retry it, or move it to Submitted if you submitted it yourself.";
 
 /**
- * Hands back every application the runner was in the middle of: when it's stopped (Ctrl+C,
- * the terminal closed), and at start-up for any a crash left behind. They go to Runner stuck
- * rather than back to Approved, since you may have submitted the open form yourself.
+ * Hands back applications a runner was in the middle of: its own when it's stopped (Ctrl+C, the
+ * terminal closed: `only`), and at start-up any a crash left behind that no other running runner has
+ * open (`othersOpen`, `changedBefore`). They go to Runner stuck rather than back to Approved, since
+ * you may have submitted the open form yourself.
  *
  * @returns How many were handed back.
  */
-export async function handBackUnfinished(db: Db, userId: string): Promise<number> {
-  const ids = await listUnfinished(db, userId);
+export async function handBackUnfinished(
+  db: Db,
+  userId: string,
+  opts: { only?: Iterable<string>; othersOpen?: ReadonlySet<string>; changedBefore?: Date } = {},
+): Promise<number> {
+  const only = opts.only ? new Set(opts.only) : null;
+  const ids = (await listUnfinished(db, userId))
+    // A runner stopping hands back its own; one starting, what no other running runner has open (and nothing
+    // claimed a moment ago, which its runner may not have reported yet).
+    .filter((a) => !only || only.has(a.id))
+    .filter((a) => !opts.othersOpen?.has(a.id))
+    .filter((a) => !opts.changedBefore || a.updated_at < opts.changedBefore.toISOString())
+    .map((a) => a.id);
   for (const id of ids) {
     await setApplyStep(db, id, null, STOPPED_NOTE);
     await transition(db, id, "manual", "worker:stopped", { reason: STOPPED_NOTE });

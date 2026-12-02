@@ -3,6 +3,8 @@
 
 /** The runner exits with this when it has no session to sign in with: the app asks you, then starts it again. */
 export const SIGNED_OUT_EXIT = 77;
+/** The runner exits with this when the most runners are already running on the account (it says which). */
+export const TOO_MANY_EXIT = 78;
 
 /** An application filled and waiting for you. */
 export type WaitingForm = { id: string; title: string; company: string };

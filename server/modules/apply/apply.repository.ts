@@ -60,9 +60,9 @@ export async function listReadyToApply(db: Db, userId: string, ats: readonly str
     .select("id, user_id, job_id, jobs!inner(title, company_name, source, external_id, companies(board_token)), application_questions(*), resumes(pdf_path, sha256)")
     .eq("user_id", userId)
     .eq("status", "approved")
-    .is("apply_step", null)
     .in("jobs.source", [...ats]);
-  if (ids) query = query.in("id", ids);
+  // Given ids are ones this runner just claimed (their step is set); otherwise only ones nobody has started.
+  query = ids ? query.in("id", ids) : query.is("apply_step", null);
   const rows = unwrap(await query.order("approved_at", { ascending: true }), "list applications ready to apply") as unknown as Joined[];
   return rows.map(({ jobs, application_questions, resumes, ...app }) => ({
     ...app,
@@ -77,13 +77,27 @@ export async function setApplyStep(db: Db, applicationId: string, step: ApplySte
   check(await db.from("applications").update({ apply_step: step, apply_note: note }).eq("id", applicationId), "set apply step");
 }
 
-/** Approved applications the apply runner was in the middle of (a step is set). */
-export async function listUnfinished(db: Db, userId: string): Promise<string[]> {
+/**
+ * Takes an approved application for this runner: sets its step, only if no runner has (one statement, so two
+ * runners asking at once never both get it).
+ *
+ * @returns Whether this runner got it.
+ */
+export async function claimApplication(db: Db, applicationId: string): Promise<boolean> {
   const rows = unwrap(
-    await db.from("applications").select("id").eq("user_id", userId).eq("status", "approved").not("apply_step", "is", null),
+    await db.from("applications").update({ apply_step: "filling", apply_note: "Opening the form." })
+      .eq("id", applicationId).eq("status", "approved").is("apply_step", null).select("id"),
+    "claim application",
+  );
+  return rows.length > 0;
+}
+
+/** Approved applications an apply runner was in the middle of (a step is set), with when each last changed. */
+export async function listUnfinished(db: Db, userId: string): Promise<{ id: string; updated_at: string }[]> {
+  return unwrap(
+    await db.from("applications").select("id, updated_at").eq("user_id", userId).eq("status", "approved").not("apply_step", "is", null),
     "list unfinished applications",
   );
-  return rows.map((r) => r.id);
 }
 
 /** Downloads a resume PDF the user owns. */
