@@ -68,7 +68,11 @@ export async function listRunnerStatuses(db: Db, userId: string, now = new Date(
     const parsed = runnerStatusSchema.safeParse(r.value);
     return parsed.success ? [{ key: r.key, status: parsed.data }] : [];
   });
-  const old = all.filter((r) => now.getTime() - new Date(r.status.seenAt).getTime() > FORGET_MS).map((r) => r.key);
+  // Gone: not seen for a week, or the shared row of a runner from before each had its own, once it isn't running
+  // (it updated to a version that reports under its own key, so it shows up there).
+  const old = all
+    .filter((r) => now.getTime() - new Date(r.status.seenAt).getTime() > FORGET_MS || (r.key === RUNNER_STATUS_KEY && !runnerRunning(r.status, now)))
+    .map((r) => r.key);
   if (old.length) check(await db.from("user_settings").delete().eq("user_id", userId).in("key", old), "forget old runners");
   return all
     .filter((r) => !old.includes(r.key))

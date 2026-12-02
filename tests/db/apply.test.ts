@@ -456,6 +456,10 @@ describe("apply runner", () => {
       expect(others.map((s) => s.machine)).toContain("Desktop-PC");
       expect(others.map((s) => s.machine)).not.toContain("MacBook");
       expect(others.map((s) => s.machine)).not.toContain("Old");
+      // The shared row of a runner from before each had its own: dropped once that runner has stopped.
+      await db.from("user_settings").upsert({ user_id: userId, key: "apply_runner", value: { ...base, stoppedAt: now.toISOString() } });
+      await listRunnerStatuses(db, userId, now);
+      expect((await db.from("user_settings").select("key").eq("user_id", userId).eq("key", "apply_runner")).data).toEqual([]);
     } finally {
       await db.from("user_settings").delete().eq("user_id", userId).like("key", `apply_runner:test-${tag}-%`);
     }
