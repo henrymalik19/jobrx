@@ -51,10 +51,14 @@ async function dataDir(signedIn: boolean): Promise<string> {
 }
 
 /**
- * Runs the runner until it exits, or until a line of its log matches `until` (then it's stopped). Its output and
- * exit code come back. Nothing it reads points anywhere but the local stack (or a closed port).
+ * Runs the runner until it exits, or until a line of its log matches `until`: then `whileRunning` is checked (the
+ * runner still running) and it's stopped. Its output, exit code and that check's result come back. Nothing it reads
+ * points anywhere but the local stack (or a closed port).
  */
-function runRunner(dir: string, opts: { supabaseUrl?: string; until?: RegExp; timeoutMs?: number } = {}): Promise<{ code: number | null; output: string; matched: boolean }> {
+function runRunner<T = undefined>(
+  dir: string,
+  opts: { supabaseUrl?: string; until?: RegExp; whileRunning?: () => Promise<T>; timeoutMs?: number } = {},
+): Promise<{ code: number | null; output: string; matched: boolean; seen?: T }> {
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, ["--import", "tsx", "workers/apply.ts"], {
       env: {
@@ -72,6 +76,7 @@ function runRunner(dir: string, opts: { supabaseUrl?: string; until?: RegExp; ti
     });
     let output = "";
     let matched = false;
+    let seen: T | undefined;
     const timer = setTimeout(() => {
       child.kill();
       reject(new Error(`the runner didn't exit in time; it said:\n${output}`));
@@ -80,7 +85,12 @@ function runRunner(dir: string, opts: { supabaseUrl?: string; until?: RegExp; ti
       output += String(d);
       if (opts.until && !matched && opts.until.test(output)) {
         matched = true;
-        child.kill();
+        // Checked before it's stopped: on Linux the kill is a SIGTERM, and the runner's shutdown then reports
+        // itself stopped (on Windows it ends at once).
+        void (opts.whileRunning?.() ?? Promise.resolve(undefined)).then(
+          (v) => (seen = v),
+          (err) => reject(err),
+        ).finally(() => child.kill());
       }
     };
     child.stdout.on("data", read);
@@ -88,7 +98,7 @@ function runRunner(dir: string, opts: { supabaseUrl?: string; until?: RegExp; ti
     child.on("error", reject);
     child.on("exit", (code) => {
       clearTimeout(timer);
-      resolve({ code, output, matched });
+      resolve({ code, output, matched, seen });
     });
   });
 }
@@ -154,11 +164,16 @@ describe("apply runner started by the desktop app", { timeout: 60_000 }, () => {
     try {
       const dir = await dataDir(true);
       // Its last line at start comes after it has reported itself.
-      const { output, matched } = await runRunner(dir, { until: /emailed security codes/ });
+      const { output, matched, seen } = await runRunner(dir, {
+        until: /emailed security codes/,
+        whileRunning: async () => {
+          const runnerId = (await readFile(path.join(dir, "runner-id"), "utf8")).trim();
+          const { data } = await service.from("user_settings").select("value").eq("user_id", userId).eq("key", runnerStatusKey(runnerId)).single();
+          return { runnerId, report: data?.value };
+        },
+      });
       expect(matched, output).toBe(true);
-      const runnerId = (await readFile(path.join(dir, "runner-id"), "utf8")).trim();
-      const { data } = await service.from("user_settings").select("value").eq("user_id", userId).eq("key", runnerStatusKey(runnerId)).single();
-      expect(data?.value).toMatchObject({ runnerId, stoppedAt: null, open: [] });
+      expect(seen?.report).toMatchObject({ runnerId: seen?.runnerId, stoppedAt: null, open: [] });
     } finally {
       await clearRunners();
     }
