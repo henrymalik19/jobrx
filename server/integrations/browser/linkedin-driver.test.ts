@@ -28,7 +28,8 @@ describe("fieldKey", () => {
   });
 });
 
-describe.skipIf(!browser)("linkedinDriver", () => {
+// Real Chrome: a step that takes a second alone can take several while the machine is busy.
+describe.skipIf(!browser)("linkedinDriver", { timeout: 30_000 }, () => {
   it("goes through the pages, uploads the resume, answers the questions and stops at Review", async () => {
     const driver = linkedinDriver(page, INSTANT);
     expect(await driver.open(FIXTURE)).toBe("ok");

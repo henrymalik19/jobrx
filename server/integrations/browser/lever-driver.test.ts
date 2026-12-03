@@ -25,7 +25,8 @@ afterAll(async () => browser?.close());
 
 const step = (s: Partial<FillStep> & Pick<FillStep, "kind" | "fieldName">): FillStep => ({ label: s.fieldName, required: true, ...s }) as FillStep;
 
-describe.skipIf(!browser)("leverDriver", () => {
+// Real Chrome: a step that takes a second alone can take several while the machine is busy.
+describe.skipIf(!browser)("leverDriver", { timeout: 30_000 }, () => {
   it("waits out the resume's autofill, then fills every field over it", async () => {
     const driver = leverDriver(page, 15_000, 45_000, INSTANT);
     expect(await driver.open(FIXTURE)).toBe("ok");
