@@ -28,6 +28,7 @@ import {
   failInterruptedRuns,
   finishRun,
   listSourceStatus,
+  pruneRuns,
   shouldSkipBoard,
   startRun,
   type FilteredSample,
@@ -181,6 +182,7 @@ export async function runDiscover(deps: DiscoverDeps): Promise<DiscoverSummary> 
     const filters = await loadFilters(db, users.map((u) => u.id));
     const statusBySource = new Map(statuses.map((s) => [s.source, s]));
 
+    const checked: string[] = [];
     const byHost = new Map<BoardAts, BoardCompany[]>();
     for (const b of boards) byHost.set(b.ats, [...(byHost.get(b.ats) ?? []), b]);
 
@@ -198,6 +200,7 @@ export async function runDiscover(deps: DiscoverDeps): Promise<DiscoverSummary> 
           if (i > 0) await sleep(hostDelayMs);
 
           const boardRunId = await startRun(db, WORKER, source);
+          checked.push(source);
           try {
             const { counts, samples } = await syncOneBoard(deps, company, filters, now());
             await finishRun(db, boardRunId, { ok: true, counts, samples });
@@ -221,6 +224,12 @@ export async function runDiscover(deps: DiscoverDeps): Promise<DiscoverSummary> 
     if (totals.no_reply) log(`moved ${totals.no_reply} application(s) that heard nothing to No reply`);
     // Notifications are kept 90 days.
     await pruneNotifications(db, new Date()).catch((err) => log(`prune notifications: ${err instanceof Error ? err.message : String(err)}`));
+    // Run history is trimmed the same way (see RUN_RETENTION); a failure here never fails the run.
+    const pruned = await pruneRuns(db, now(), checked).catch((err) => {
+      log(`prune runs: ${err instanceof Error ? err.message : String(err)}`);
+      return null;
+    });
+    if (pruned && pruned.boardRuns + pruned.samples + pruned.userRuns > 0) log(`pruned runs ${JSON.stringify(pruned)}`);
     await finishRun(db, runId, { ok: true, counts: totals });
     return { runId, counts: totals };
   } catch (err) {

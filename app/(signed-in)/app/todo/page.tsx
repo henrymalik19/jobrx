@@ -4,7 +4,7 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { ownerContext } from "@/server/auth/require-owner";
-import { blockingQuestions, listApplications, settleAnswered, yourSteps, type ApplicationWithDetails } from "@/server/modules/applications/applications.service";
+import { blockingQuestions, listApplications, settleAnswered, yourSteps, type ApplicationListItem } from "@/server/modules/applications/applications.service";
 import { classifyByRules, matchEmail } from "@/server/modules/tracking/classify";
 import { listUnmatchedEmails, listUnsortedEmails, type UnmatchedEmail } from "@/server/modules/tracking/tracking.service";
 import { cn } from "@/shared/cn";
@@ -33,7 +33,7 @@ const FLAG_HINT: Record<string, string> = {
 const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) ?? "";
 
 /** One line on what an application needs from you, per lane. */
-function Needs({ tab, app }: { tab: TabId; app: ApplicationWithDetails }) {
+function Needs({ tab, app }: { tab: TabId; app: ApplicationListItem }) {
   if (tab === "answers") {
     const qs = blockingQuestions(app);
     // The count only: the questions are on the application, and a cut-off line of them said little.
@@ -72,7 +72,7 @@ function readAgain(e: UnmatchedEmail): string {
 }
 
 /** Emails tracking couldn't tie to one application, or couldn't sort: pick it, and it moves as if matched. */
-function UnmatchedEmails({ emails, unsorted, apps, now }: { emails: UnmatchedEmail[]; unsorted: UnmatchedEmail[]; apps: ApplicationWithDetails[]; now: Date }) {
+function UnmatchedEmails({ emails, unsorted, apps, now }: { emails: UnmatchedEmail[]; unsorted: UnmatchedEmail[]; apps: ApplicationListItem[]; now: Date }) {
   // Alphabetical by company, then title, so the one to pick is easy to find.
   const targets: LinkTarget[] = apps
     .map((a) => ({ id: a.id, label: `${a.job.company_name}: ${a.job.title}` }))

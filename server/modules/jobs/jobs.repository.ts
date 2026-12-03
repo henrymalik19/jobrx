@@ -136,7 +136,8 @@ export async function listOpenJobsForMatching(
     const rows = unwrap(
       await db
         .from("jobs")
-        .select("id, companies!inner(active, user_companies!inner(user_id))")
+        // Empty embeds: they only filter (active company, followed by the user) and add nothing to each id.
+        .select("id, companies!inner(user_companies!inner())")
         .is("closed_at", null)
         .eq("companies.active", true)
         .eq("companies.user_companies.user_id", userId)

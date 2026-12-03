@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { Suspense } from "react";
 import { ownerContext } from "@/server/auth/require-owner";
-import { BOARD_STATUSES, countByStatus, listApplications, listUserMoves, runnerHandedBack, type ApplicationWithDetails } from "@/server/modules/applications/applications.service";
+import { BOARD_STATUSES, countByStatus, listApplications, listUserMoves, runnerHandedBack, type ApplicationListItem } from "@/server/modules/applications/applications.service";
 import { canRetry } from "@/server/modules/apply/apply.service";
 import { matchEmail } from "@/server/modules/tracking/classify";
 import { listUnmatchedEmails, listUnsortedEmails, type UnmatchedEmail } from "@/server/modules/tracking/tracking.service";
@@ -26,7 +26,7 @@ const COLUMNS: BoardColumn[] = [
 ];
 
 /** A card's status pill: what the runner is doing, why it's stuck, or how long it has been in its lane. */
-function cardNote(app: ApplicationWithDetails, now: Date, loose: UnmatchedEmail[]): CardNote {
+function cardNote(app: ApplicationListItem, now: Date, loose: UnmatchedEmail[]): CardNote {
   if (app.status === "manual") return { text: app.apply_note ?? "Handed back", detail: app.apply_note ?? undefined, tone: "warning" };
   if (app.status === "approved") {
     if (!runnerFills(app.job.source)) {

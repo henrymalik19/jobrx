@@ -1,6 +1,6 @@
 import type { Db } from "@/server/db/types";
 import type { AppStatus } from "@/server/modules/applications/application-status";
-import { listApplications, runnerHandedBack, type ApplicationWithDetails } from "@/server/modules/applications/applications.service";
+import { listApplications, runnerHandedBack, type ApplicationListItem } from "@/server/modules/applications/applications.service";
 
 /**
  * The two lanes waiting on you before approval, by the statuses each holds (ids match todoHref).
@@ -38,9 +38,9 @@ export function laneOf(status: string): TabId | null {
 }
 
 /** Each lane's applications, in the order To do lists them (ones the apply runner handed back are on the board). */
-export function splitLanes(listed: ApplicationWithDetails[]): Record<TabId, ApplicationWithDetails[]> {
+export function splitLanes(listed: ApplicationListItem[]): Record<TabId, ApplicationListItem[]> {
   const apps = listed.filter((a) => !runnerHandedBack(a));
-  return Object.fromEntries(TABS.map((t) => [t.id, apps.filter((a) => (t.statuses as readonly string[]).includes(a.status))])) as Record<TabId, ApplicationWithDetails[]>;
+  return Object.fromEntries(TABS.map((t) => [t.id, apps.filter((a) => (t.statuses as readonly string[]).includes(a.status))])) as Record<TabId, ApplicationListItem[]>;
 }
 
 /** What places an application in a lane: To do lists best match first, then newest first. */
