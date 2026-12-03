@@ -44,6 +44,8 @@ afterAll(async () => {
 
 describe("LinkedIn jobs", () => {
   it("is searched by one runner at a time: whichever takes the turn first; one that can't search puts it back", async () => {
+    // A run before this one may have left its turn: start from none.
+    await db.from("user_settings").delete().eq("user_id", userId).eq("key", "linkedin_search");
     const t0 = new Date("2026-12-01T00:00:00Z");
     // Never searched: due, and of two runners asking at once one gets it.
     const first = await lastLinkedInSearch(db, userId);
