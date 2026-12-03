@@ -1,7 +1,7 @@
 // The apply runner's API (/api/runner/*) against a local Supabase, calling the route handlers as Next does:
 //   - no token, a made-up token: 401; signed in but not a member, or a member whose access was removed: 403
 //   - a member reaches only their own rows: another member's application or notification is refused
-//   - posting-closed marks the member's own LinkedIn job closed, once
+//   - posting-closed expires the member's own LinkedIn application; the shared job closes only on the server's own check
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 import { createClient } from "@supabase/supabase-js";
@@ -99,14 +99,15 @@ describe("runner API sign-in", () => {
 });
 
 describe("runner API, as a member", () => {
-  it("marks the member's own LinkedIn posting closed, once", async () => {
+  it("expires the member's own LinkedIn application, once, but leaves the shared job open on their word alone", async () => {
+    // Its id isn't a LinkedIn number, so the server's own look at the posting finds nothing (and asks no one).
     const app = await application(member.id, "linkedin");
     const first = await call(postingClosed, { applicationId: app.id }, member.token);
     expect(first.status).toBe(200);
-    expect(await first.json()).toEqual({ closed: true });
-    const { data } = await service.from("jobs").select("closed_at").eq("id", app.jobId).single();
-    expect(data?.closed_at).not.toBeNull();
-    expect(await (await call(postingClosed, { applicationId: app.id }, member.token)).json()).toEqual({ closed: false });
+    expect(await first.json()).toEqual({ expired: true, closed: false });
+    expect((await service.from("applications").select("status").eq("id", app.id).single()).data?.status).toBe("expired");
+    expect((await service.from("jobs").select("closed_at").eq("id", app.jobId).single()).data?.closed_at).toBeNull();
+    expect(await (await call(postingClosed, { applicationId: app.id }, member.token)).json()).toEqual({ expired: false, closed: false });
   });
 
   it("won't close the job of another member's application", async () => {

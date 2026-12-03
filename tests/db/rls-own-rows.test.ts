@@ -22,11 +22,8 @@ const USER_TABLES = Object.entries(schema.definitions).filter(([, d]) => "user_i
 
 /** Views with a user_id, guarded by other tests (rls.test.ts: nobody reads public_applications directly). */
 const VIEWS = ["public_applications"];
-/**
- * Tables every member may read, whoever's rows they are. worker_runs: per-user runs (match, prepare, notify,
- * track_email) are readable by every member today; see the test-coverage notes, as that may not be wanted.
- */
-const MEMBERS_READ = ["worker_runs"];
+// worker_runs: a member's own runs are theirs alone, like every table here; discovery runs (no user_id) are shared,
+// which member-writes.test.ts checks.
 
 /** What a member's rows hang off: made for the first member by the service role. */
 type Parents = { jobId: string; companyId: string; skillId: string; questionId: string; applicationId: string; employmentId: string };
@@ -144,18 +141,13 @@ describe("row rules between members", () => {
     expect(USER_TABLES.filter((t) => !covered.has(t)), "a table with user_id has no row in FIXTURES").toEqual([]);
   });
 
-  it.each(Object.keys(ALL).filter((t) => !MEMBERS_READ.includes(t)))("another member can't read %s", async (table) => {
+  it.each(Object.keys(ALL))("another member can't read %s", async (table) => {
     const key = keyOf(table, seeded.get(table)!);
     const { data, error } = await theirs.from(table).select("*").match(key);
     if (!error) expect(data).toEqual([]);
     // Not even a count.
     const { count } = await theirs.from(table).select("*", { count: "exact", head: true }).match(key);
     expect(count ?? 0).toBe(0);
-  });
-
-  it.each(MEMBERS_READ)("%s is readable by every member (on purpose, for now)", async (table) => {
-    const { data } = await theirs.from(table).select("id").match(keyOf(table, seeded.get(table)!));
-    expect(data).toHaveLength(1);
   });
 
   it.each(Object.keys(ALL))("another member can't change, take over or delete a row of %s", async (table) => {
