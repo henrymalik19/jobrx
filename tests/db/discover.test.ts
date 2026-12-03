@@ -103,14 +103,19 @@ beforeAll(async () => {
     if (error) throw error;
     companyIds[key] = data.id;
   }
-  // Discovery checks boards someone follows, with every user's filters (only this user locally).
+  // Discovery checks boards someone follows, with every user's filters.
   ({ id: userId, cleanup: cleanupUser } = await testUser(service));
   await service.from("user_companies").insert(Object.values(companyIds).map((company_id) => ({ user_id: userId, company_id })));
-  // Keep every work type and place so these tests don't depend on the local owner's filter.
-  restoreSettings = await setUserSettings(service, userId, {
+  // Keep every work type and place so these tests don't depend on the local owner's filter. Any other local user
+  // (another test's, or one you made) gets the same filter for now: a job any user wants is kept, so one with an
+  // open filter would keep what these tests expect filtered out.
+  const { data: users } = await service.from("users").select("id");
+  const ids = [userId, ...(users ?? []).map((u) => u.id).filter((id) => id !== userId)];
+  const restores = await Promise.all(ids.map((id) => setUserSettings(service, id, {
     discover_filter: { include: [], exclude: ["intern"] },
     discover_job_filter: { work_types: [], locations: [], max_age_days: 90 },
-  });
+  })));
+  restoreSettings = async () => void (await Promise.all(restores.map((restore) => restore())));
 });
 
 afterAll(async () => {

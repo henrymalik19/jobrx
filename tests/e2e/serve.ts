@@ -16,6 +16,8 @@ const env = {
   OWNER_USER_ID: E2E_USER.id,
   // Its own build folder, so it runs beside your `pnpm dev`.
   NEXT_DIST_DIR: ".next-e2e",
+  // No upgrade reminder (next.config.ts), which would stop the server's first start under a coding agent.
+  JOBRX_E2E: "1",
   ANTHROPIC_API_KEY: "e2e-no-claude",
   ANTHROPIC_BASE_URL: "http://127.0.0.1:9",
   RAILWAY_TOKEN: "",

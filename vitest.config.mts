@@ -7,7 +7,7 @@ export default defineConfig({
   plugins: [keepNames()],
   resolve: { alias: { "@": fileURLToPath(new URL(".", import.meta.url)) } },
   test: {
-    include: ["shared/**/*.test.ts", "server/**/*.test.ts", "workers/**/*.test.ts"],
+    include: ["shared/**/*.test.ts", "server/**/*.test.ts", "workers/**/*.test.ts", "desktop/src/**/*.test.ts"],
     environment: "node",
   },
 });
