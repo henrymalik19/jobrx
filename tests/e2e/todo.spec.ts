@@ -16,14 +16,16 @@ test("approves and skips from the Ready to approve list", async ({ page }) => {
   await page.goto("/app/todo?tab=ready");
 
   const keepRow = page.getByRole("row").filter({ hasText: keep.title });
-  await keepRow.getByRole("button", { name: "Approve" }).click();
+  // Each row's buttons name their job, so a screen reader can tell the rows apart.
+  await expect(keepRow.getByRole("button", { name: /^Approve / })).toHaveAccessibleName(new RegExp(`^Approve ${keep.title} at `));
+  await keepRow.getByRole("button", { name: /^Approve / }).click();
   await expect(keepRow).toHaveCount(0);
   await expect.poll(() => seed.status(keep.id)).toBe("approved");
 
   const dropRow = page.getByRole("row").filter({ hasText: drop.title });
-  await dropRow.getByRole("button", { name: "Skip" }).click();
+  await dropRow.getByRole("button", { name: /^Skip E2E/ }).click();
   // Skip asks once more.
-  await dropRow.getByRole("button", { name: "Skip it" }).click();
+  await dropRow.getByRole("button", { name: /^Skip it:/ }).click();
   await expect(dropRow).toHaveCount(0);
   await expect.poll(() => seed.status(drop.id)).toBe("skipped");
 });

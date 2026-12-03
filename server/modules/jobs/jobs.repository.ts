@@ -101,15 +101,6 @@ export async function getJob(db: Db, id: string): Promise<Job | null> {
   return res.data;
 }
 
-
-/** The most recently found open jobs. */
-export async function recentJobs(db: Db, limit: number): Promise<JobListItem[]> {
-  return unwrap(
-    await db.from("jobs").select(LIST_COLUMNS).is("closed_at", null).order("first_seen_at", { ascending: false }).limit(limit),
-    "recent jobs",
-  ) as JobListItem[];
-}
-
 /** The fields matching needs from a job. */
 export type MatchableJobRow = Pick<
   Row<"jobs">,

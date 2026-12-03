@@ -1,3 +1,4 @@
+import { CircleCheck } from "lucide-react";
 import Link from "next/link";
 import { Suspense } from "react";
 import { Badge } from "@/components/ui/badge";
@@ -5,7 +6,8 @@ import { buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { ownerContext } from "@/server/auth/require-owner";
-import { getOverview, type Tile } from "@/server/modules/dashboard/overview.service";
+import { DESKTOP_DOWNLOAD_URL } from "@/server/modules/apply/runner-status";
+import { getOverview, type Setup, type Tile } from "@/server/modules/dashboard/overview.service";
 import { cn } from "@/shared/cn";
 import { ago, formatSalary } from "@/shared/format";
 import { InfoTip } from "../_components/info-tip";
@@ -48,6 +50,63 @@ function Tiles({ tiles, className }: { tiles: Tile[]; className?: string }) {
   );
 }
 
+/** First-run steps, in order, each done or not from the user's own data. Hidden once all are done. */
+function SetupCard({ setup }: { setup: Setup }) {
+  const steps = [
+    { done: setup.profile, label: "Fill in your profile", detail: "Your name and application email go on every application.", href: "/app/profile", cta: "Open Profile" },
+    { done: setup.roles, label: "Add your target roles", detail: "Jobs are found and scored against them.", href: "/app/search", cta: "Open Search" },
+    {
+      done: setup.runner,
+      label: "Install the Jobrx app and sign in",
+      detail: "It fills approved applications in Chrome on your computer.",
+      href: DESKTOP_DOWNLOAD_URL,
+      cta: "Get the app for Mac or Windows",
+      external: true,
+    },
+  ];
+  if (steps.every((s) => s.done)) return null;
+  const left = steps.filter((s) => !s.done).length;
+  return (
+    <Card size="sm" aria-labelledby="setup-title">
+      <CardHeader>
+        <CardTitle id="setup-title">Get set up</CardTitle>
+        <CardDescription>{left} of 3 steps left.</CardDescription>
+      </CardHeader>
+      <CardContent>
+        <ol className="flex flex-col gap-3">
+          {steps.map((s, i) => (
+            <li key={s.label} className="flex items-start gap-3">
+              {s.done ? (
+                <CircleCheck className="mt-0.5 size-5 shrink-0 text-success" aria-hidden />
+              ) : (
+                <span className="mt-0.5 grid size-5 shrink-0 place-items-center rounded-full border text-xs tabular-nums text-muted-foreground" aria-hidden>
+                  {i + 1}
+                </span>
+              )}
+              <div className="flex min-w-0 flex-col gap-0.5">
+                <span className={cn("text-sm font-medium", s.done && "text-muted-foreground line-through")}>
+                  {s.label}
+                  <span className="sr-only">{s.done ? " (done)" : " (to do)"}</span>
+                </span>
+                {!s.done && (
+                  <span className="text-sm text-muted-foreground">
+                    {s.detail}{" "}
+                    {s.external ? (
+                      <a href={s.href} target="_blank" rel="noreferrer" className="font-medium text-foreground underline underline-offset-2">{s.cta}</a>
+                    ) : (
+                      <Link href={s.href} className="font-medium text-foreground underline underline-offset-2">{s.cta}</Link>
+                    )}
+                  </span>
+                )}
+              </div>
+            </li>
+          ))}
+        </ol>
+      </CardContent>
+    </Card>
+  );
+}
+
 async function Overview() {
   const { db, owner } = await ownerContext();
   const now = new Date();
@@ -55,6 +114,7 @@ async function Overview() {
 
   return (
     <>
+      <SetupCard setup={o.setup} />
       <section className="flex flex-col gap-3">
         <div className="flex flex-wrap items-center gap-3">
           <h2 className="font-semibold">Discovery</h2>
@@ -72,7 +132,7 @@ async function Overview() {
       <section className="flex flex-col gap-3">
         <h2 className="font-semibold">Applications</h2>
         <p className="-mt-2 text-sm text-muted-foreground">
-          Each application is in exactly one stage. Prepared ones wait on you first; approved ones move along the bottom row.
+          Each application is in exactly one stage. Prepared ones wait on you first; approved ones move through On their way.
         </p>
         <h3 className="text-sm font-medium text-muted-foreground">Waiting on you</h3>
         <Tiles tiles={o.waiting} />
@@ -83,7 +143,7 @@ async function Overview() {
       <Card>
         <CardHeader>
           <CardTitle>Newest jobs</CardTitle>
-          <CardDescription>The latest open jobs discovery found.</CardDescription>
+          <CardDescription>Your latest open jobs: ones discovery found that pass your search filters.</CardDescription>
         </CardHeader>
         <CardContent className="flex flex-col gap-3">
           {o.recent.length === 0 ? (

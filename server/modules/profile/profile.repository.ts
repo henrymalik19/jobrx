@@ -50,6 +50,12 @@ function emptyProfile(userId: string): Row<"profiles"> {
   };
 }
 
+/** Whether the profile has what every application needs: a first and last name and an application email. */
+export async function hasProfileBasics(db: Db, userId: string): Promise<boolean> {
+  const row = unwrap(await db.from("profiles").select("first_name, last_name, email").eq("user_id", userId).limit(1), "check profile basics")[0];
+  return !!(row?.first_name?.trim() && row.last_name?.trim() && row.email?.trim());
+}
+
 /** Creates or updates a user's profile row. */
 export async function upsertProfile(db: Db, userId: string, changes: Omit<Insert<"profiles">, "user_id">): Promise<void> {
   check(await db.from("profiles").upsert({ ...changes, user_id: userId }), "save profile");

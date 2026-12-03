@@ -41,6 +41,9 @@ export const PROFICIENCIES = ["expert", "advanced", "working", "familiar"] as co
 /** The catalog skill a name refers to (aliases first; new names join the catalog). */
 export { resolveSkillId };
 
+/** Whether the profile has a name and an application email (the overview's setup checklist). */
+export { hasProfileBasics } from "./profile.repository";
+
 /** The whole profile, for the Profile page and workers. */
 export const getProfile = loadProfileData;
 

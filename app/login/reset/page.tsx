@@ -21,7 +21,7 @@ export default function ResetPage() {
     <main className="flex min-h-screen items-center justify-center px-4">
       <Card className="w-full max-w-sm">
         <CardHeader>
-          <CardTitle>New password</CardTitle>
+          <CardTitle as="h1">New password</CardTitle>
           <CardDescription>
             <Suspense>
               <ForUser />

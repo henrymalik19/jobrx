@@ -25,7 +25,7 @@ function RulesForClaude({ rules, now }: { rules: Lesson[]; now: Date }) {
   return (
     <Card id="rules" className="scroll-mt-4 xl:col-span-2">
       <CardHeader>
-        <CardTitle>Rules for Claude ({rules.filter((r) => r.active).length} on)</CardTitle>
+        <CardTitle as="h3">Rules for Claude ({rules.filter((r) => r.active).length} on)</CardTitle>
         <CardDescription>
           Short rules added to Claude&apos;s instructions from the next run. Scoring rules change match scores (&ldquo;Skip
           roles with heavy on-call&rdquo;); answer and resume rules change what it writes (&ldquo;Keep answers under 80
@@ -75,7 +75,7 @@ async function SearchCriteria() {
         {/* Not clipped: the suggestions under the box hang below the card. */}
         <Card className="overflow-visible xl:col-span-2">
           <CardHeader>
-            <CardTitle>Target roles</CardTitle>
+            <CardTitle as="h3">Target roles</CardTitle>
           </CardHeader>
           <CardContent>
             <RolesForm roles={criteria.roles} />
@@ -89,7 +89,7 @@ async function SearchCriteria() {
       >
       <Card>
         <CardHeader>
-          <CardTitle>Title words</CardTitle>
+          <CardTitle as="h3">Title words</CardTitle>
           <CardDescription>A quick yes or no on each posting&apos;s title: whole words, case-insensitive, comma-separated.</CardDescription>
         </CardHeader>
         <CardContent>
@@ -102,7 +102,7 @@ async function SearchCriteria() {
 
       <Card>
         <CardHeader>
-          <CardTitle>Work type, location and age</CardTitle>
+          <CardTitle as="h3">Work type, location and age</CardTitle>
         </CardHeader>
         <CardContent>
           <JobFilterForm
@@ -123,7 +123,7 @@ async function SearchCriteria() {
       <Section title="How saved jobs are scored" hint="Saved jobs are checked against these, then scored 0–100 by Claude against your roles and profile.">
       <Card className="xl:col-span-2">
         <CardHeader>
-          <CardTitle>Scoring</CardTitle>
+          <CardTitle as="h3">Scoring</CardTitle>
           <CardDescription>Changes apply to jobs matched from now on; jobs already matched keep their score.</CardDescription>
         </CardHeader>
         <CardContent>
@@ -150,7 +150,7 @@ async function SearchCriteria() {
 
       <Card className="xl:col-span-2">
         <CardHeader>
-          <CardTitle>Recently skipped</CardTitle>
+          <CardTitle as="h3">Recently skipped</CardTitle>
           <CardDescription>
             Postings the latest discovery runs didn&apos;t save, by why. One you&apos;d want? Loosen that filter above.
           </CardDescription>
@@ -186,7 +186,7 @@ async function SearchCriteria() {
 
       <Card className="xl:col-span-2">
         <CardHeader>
-          <CardTitle>Re-check saved jobs</CardTitle>
+          <CardTitle as="h3">Re-check saved jobs</CardTitle>
           <CardDescription>
             Changed your filters? They only apply to postings found from now on. Check the jobs already saved to see which
             no longer pass, then remove them. Jobs you&apos;ve applied to always stay.

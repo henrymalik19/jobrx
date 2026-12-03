@@ -14,7 +14,7 @@ export default function LoginPage() {
     <main className="flex min-h-screen items-center justify-center px-4">
       <Card className="w-full max-w-sm">
         <CardHeader>
-          <CardTitle><Logo /></CardTitle>
+          <CardTitle as="h1"><span className="sr-only">Sign in to </span><Logo /></CardTitle>
           <CardDescription>Sign in to your Jobrx workspace.</CardDescription>
         </CardHeader>
         <CardContent>

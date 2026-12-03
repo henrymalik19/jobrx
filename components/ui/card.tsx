@@ -32,9 +32,13 @@ function CardHeader({ className, ...props }: React.ComponentProps<"div">) {
   )
 }
 
-function CardTitle({ className, ...props }: React.ComponentProps<"div">) {
+/**
+ * A card's title, as a heading so screen readers can jump between cards: h2 by default, h3 for cards under a
+ * page section's own h2, h1 when the card is the page (sign in), or a plain div when the page heads it elsewhere.
+ */
+function CardTitle({ className, as: Tag = "h2", ...props }: React.ComponentProps<"div"> & { as?: "h1" | "h2" | "h3" | "div" }) {
   return (
-    <div
+    <Tag
       data-slot="card-title"
       className={cn(
         "font-heading text-base leading-snug font-medium group-data-[size=sm]/card:text-sm",

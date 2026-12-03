@@ -3,7 +3,7 @@
 import type { Db } from "@/server/db/types";
 import { DEFAULT_PAGE_SIZE, pageOf, type Page } from "@/shared/paginate";
 import type { JobFilters } from "./job-filters";
-import { getJob, recentJobs, searchJobs, type Job, type JobListItem } from "./jobs.repository";
+import { getJob, searchJobs, type Job, type JobListItem } from "./jobs.repository";
 
 export {
   countJobs,
@@ -37,10 +37,4 @@ export async function listJobs(db: Db, filters: JobFilters, page: number, now: D
 export async function findJob(db: Db, id: string): Promise<Job | null> {
   if (!/^[0-9a-f-]{36}$/i.test(id)) return null;
   return getJob(db, id);
-}
-
-
-/** The latest open jobs, newest found first. */
-export async function getRecentJobs(db: Db, limit = 8): Promise<JobListItem[]> {
-  return recentJobs(db, limit);
 }

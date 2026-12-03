@@ -102,7 +102,8 @@
     --card-foreground: oklch(0.929 0.013 255.508);
     --popover: oklch(0.255 0.032 262);
     --popover-foreground: oklch(0.929 0.013 255.508);
-    --primary: oklch(0.585 0.233 277.117);
+    /* A touch darker than indigo 500 (L 0.585): white button text was 4.38:1, now 4.87:1. The focus ring keeps 0.585. */
+    --primary: oklch(0.56 0.233 277.117);
     --primary-foreground: oklch(0.985 0 0);
     --secondary: oklch(0.279 0.041 260.031);
     --secondary-foreground: oklch(0.929 0.013 255.508);
