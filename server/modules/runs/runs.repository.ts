@@ -90,6 +90,71 @@ export async function latestWorkerRun(db: Db, worker: string, userId?: string): 
   return (res.data as WorkerRun | null) ?? null;
 }
 
+/** How long `worker_runs` rows are kept (see {@link pruneRuns}). */
+export const RUN_RETENTION = {
+  /** A board's discovery runs: Health needs only the latest and the failures since its last success. */
+  boardDays: 14,
+  /** The skipped titles on a board run: the Search page shows the newest few. */
+  sampleDays: 3,
+  /** The per-user workers' runs (match, prepare, notify, email tracking); a notify run that sent a digest is kept. */
+  userDays: 30,
+} as const;
+
+/** The per-user workers whose runs {@link pruneRuns} trims. */
+const USER_WORKERS = ["match", "prepare", "track_email"] as const;
+
+/** What {@link pruneRuns} removed. */
+export type PruneRunsResult = { boardRuns: number; samples: number; userRuns: number };
+
+/**
+ * Trims `worker_runs`, which gains a row per board per discovery run (about 1,200 a day): board runs older than
+ * {@link RUN_RETENTION}.boardDays, but only for the boards this run just checked, so a paused board keeps its
+ * last run for Health; those boards' samples older than sampleDays; and per-user worker runs older than userDays, except the
+ * notify runs that sent a digest (the next digest starts from the last one). Service-role client.
+ *
+ * @param sources - The board sources this discovery run recorded a run for.
+ */
+export async function pruneRuns(db: Db, now: Date, sources: string[]): Promise<PruneRunsResult> {
+  const before = (days: number) => new Date(now.getTime() - days * 86_400_000).toISOString();
+  let boardRuns = 0;
+  let samples = 0;
+  // A hundred boards at a time keeps each statement small (the first prune has weeks of runs to remove).
+  for (let i = 0; i < sources.length; i += 100) {
+    const chunk = sources.slice(i, i + 100);
+    const runs = await db
+      .from("worker_runs")
+      .delete({ count: "exact" })
+      .eq("worker", "discover")
+      .in("source", chunk)
+      .lt("started_at", before(RUN_RETENTION.boardDays));
+    if (runs.error) unwrap(runs, "prune board runs");
+    boardRuns += runs.count ?? 0;
+    const cleared = await db
+      .from("worker_runs")
+      .update({ samples: null }, { count: "exact" })
+      .eq("worker", "discover")
+      .in("source", chunk)
+      .not("samples", "is", null)
+      .lt("started_at", before(RUN_RETENTION.sampleDays));
+    if (cleared.error) unwrap(cleared, "prune run samples");
+    samples += cleared.count ?? 0;
+  }
+  const users = await db
+    .from("worker_runs")
+    .delete({ count: "exact" })
+    .in("worker", [...USER_WORKERS])
+    .lt("started_at", before(RUN_RETENTION.userDays));
+  if (users.error) unwrap(users, "prune worker runs");
+  const notify = await db
+    .from("worker_runs")
+    .delete({ count: "exact" })
+    .eq("worker", "notify")
+    .lt("started_at", before(RUN_RETENTION.userDays))
+    .or("counts->sent.is.null,counts->sent.eq.0");
+  if (notify.error) unwrap(notify, "prune notify runs");
+  return { boardRuns, samples, userRuns: (users.count ?? 0) + (notify.count ?? 0) };
+}
+
 /** Samples recorded by a worker's recent source runs, newest first. */
 export async function recentSamples(db: Db, worker: string, limit: number): Promise<FilteredSample[]> {
   const rows = unwrap(

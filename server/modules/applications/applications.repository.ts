@@ -102,18 +102,47 @@ const toDetails = ({ jobs, matches, application_questions, ...app }: Joined): Ap
   questions: [...application_questions].sort((a, b) => a.sort_order - b.sort_order),
 });
 
-/** A user's applications in some statuses, best score first, with their questions. */
-export async function listApplications(db: Db, userId: string, statuses: readonly AppStatus[]): Promise<ApplicationWithDetails[]> {
+/** The question fields application lists use: what is left to answer or check, not the answers or options. */
+const BRIEF_QUESTION_COLUMNS = "id, question, required, bucket, needs_check, sort_order";
+
+/** A question as application lists show it (counts and step names). */
+export type BriefQuestion = Pick<ApplicationQuestion, "id" | "question" | "required" | "bucket" | "needs_check" | "sort_order">;
+
+/**
+ * One application in a list: its job, score and, in brief, only its questions still open: waiting for you
+ * (`needs_user`), a step for you in Chrome (`cannot_automate`), drafted, or marked to double-check.
+ */
+export type ApplicationListItem = Omit<ApplicationWithDetails, "questions"> & { questions: BriefQuestion[] };
+
+/** Which questions a list carries (see {@link ApplicationListItem}). */
+const OPEN_QUESTIONS = "bucket.in.(needs_user,cannot_automate,drafted),needs_check.is.true";
+
+/**
+ * A user's applications in some statuses, best score first, with their open questions in brief. Lists leave
+ * out answered questions and every question's answer and options (a select's options can run to hundreds of
+ * countries), which only an application's own page shows: those made most of what To do and the workers
+ * read every few minutes.
+ */
+export async function listApplications(db: Db, userId: string, statuses: readonly AppStatus[]): Promise<ApplicationListItem[]> {
   const rows = unwrap(
     await db
       .from("applications")
-      .select(`*, jobs!inner(${JOB_COLUMNS}), matches(score), application_questions(*, questions(key))`)
+      .select(`*, jobs!inner(${JOB_COLUMNS}), matches(score), application_questions(${BRIEF_QUESTION_COLUMNS})`)
       .eq("user_id", userId)
       .in("status", [...statuses])
+      .or(OPEN_QUESTIONS, { referencedTable: "application_questions" })
       .order("created_at", { ascending: false }),
     "list applications",
   );
-  return (rows as unknown as Joined[]).map(toDetails).sort((a, b) => (b.score ?? 0) - (a.score ?? 0));
+  type ListJoined = Omit<Joined, "application_questions"> & { application_questions: BriefQuestion[] };
+  return (rows as unknown as ListJoined[])
+    .map(({ jobs, matches, application_questions, ...app }) => ({
+      ...app,
+      job: jobs,
+      score: matches?.score ?? null,
+      questions: [...application_questions].sort((a, b) => a.sort_order - b.sort_order),
+    }))
+    .sort((a, b) => (b.score ?? 0) - (a.score ?? 0));
 }
 
 /**

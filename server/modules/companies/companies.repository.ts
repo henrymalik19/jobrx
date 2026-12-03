@@ -12,18 +12,33 @@ export type BoardCompany = { id: string; name: string; ats: BoardAts; board_toke
 /** Fields for adding a company. */
 export type NewCompany = Pick<Insert<"companies">, "name" | "ats" | "board_token">;
 
-/** The companies a user follows: active first, then by name. */
-export async function listCompanies(db: Db, userId: string): Promise<Company[]> {
-  const rows = unwrap(
-    await db
-      .from("companies")
-      .select("*, user_companies!inner(user_id)")
-      .eq("user_companies.user_id", userId)
-      .order("active", { ascending: false })
-      .order("name"),
-    "list companies",
-  );
-  return rows.map(({ user_companies: _follows, ...c }) => c);
+/** A company as the Companies and Health pages list it. */
+export type FollowedCompany = Pick<Company, "id" | "name" | "ats" | "board_token" | "active">;
+
+const PAGE = 1000;
+
+/**
+ * The companies a user follows: active first, then by name. Paged past PostgREST's 1,000-row limit (a
+ * follow list imported from a spreadsheet passes it), with only the columns the pages show.
+ */
+export async function listCompanies(db: Db, userId: string): Promise<FollowedCompany[]> {
+  const all: FollowedCompany[] = [];
+  for (let from = 0; ; from += PAGE) {
+    const rows = unwrap(
+      await db
+        .from("companies")
+        // The empty embed only filters to the user's follows; it adds nothing to each row.
+        .select("id, name, ats, board_token, active, user_companies!inner()")
+        .eq("user_companies.user_id", userId)
+        .order("active", { ascending: false })
+        .order("name")
+        .order("id")
+        .range(from, from + PAGE - 1),
+      "list companies",
+    );
+    all.push(...rows.map(({ id, name, ats, board_token, active }) => ({ id, name, ats, board_token, active })));
+    if (rows.length < PAGE) return all;
+  }
 }
 
 /**

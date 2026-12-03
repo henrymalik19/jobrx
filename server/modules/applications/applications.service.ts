@@ -22,7 +22,7 @@ import {
   transition,
   updateQuestion,
   type ApplicationQuestion,
-  type ApplicationWithDetails,
+  type ApplicationListItem,
 } from "./applications.repository";
 import { USER_MOVE_TARGETS, type AppStatus } from "./application-status";
 
@@ -38,6 +38,8 @@ export {
   transition,
   type Application,
   type ApplicationJob,
+  type ApplicationListItem,
+  type BriefQuestion,
   type ApplicationQuestion,
   type ApplicationWithDetails,
 } from "./applications.repository";
@@ -64,12 +66,12 @@ export const REVIEW_STATUSES: readonly AppStatus[] = ["queued"];
 export type QuestionOption = { label: string; value: string; decline?: boolean };
 
 /** Required questions still waiting for your answer (Missing answers). */
-export function blockingQuestions(app: Pick<ApplicationWithDetails, "questions">): ApplicationQuestion[] {
+export function blockingQuestions<Q extends Pick<ApplicationQuestion, "required" | "bucket">>(app: { questions: Q[] }): Q[] {
   return app.questions.filter((q) => q.required && q.bucket === "needs_user");
 }
 
 /** Required steps the runner leaves for you in the Chrome window (an assessment, a file to attach). */
-export function yourSteps(app: Pick<ApplicationWithDetails, "questions">): ApplicationQuestion[] {
+export function yourSteps<Q extends Pick<ApplicationQuestion, "required" | "bucket">>(app: { questions: Q[] }): Q[] {
   return app.questions.filter((q) => q.required && q.bucket === "cannot_automate");
 }
 
@@ -298,7 +300,7 @@ export async function answerQuestions(
  *
  * @returns The ids it moved.
  */
-export async function settleAnswered(db: Db, userId: string, apps: ApplicationWithDetails[]): Promise<string[]> {
+export async function settleAnswered(db: Db, userId: string, apps: ApplicationListItem[]): Promise<string[]> {
   const done = apps.filter((a) => a.status === "needs_input" && blockingQuestions(a).length === 0);
   for (const app of done) {
     await transition(db, app.id, "queued", "system:answered");

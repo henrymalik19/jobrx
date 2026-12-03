@@ -115,17 +115,24 @@ export type CompanyLimit = { limit: number | null; days: number | null; pausedUn
 
 /** The limits and pauses of the companies you follow that have either, by company id. */
 export async function listCompanyLimits(db: Db, userId: string, now: Date): Promise<Map<string, CompanyLimit>> {
-  const rows = unwrap(
-    await db.from("user_companies").select("company_id, paused_until, pause_reason, companies!inner(apply_limit, apply_limit_days)").eq("user_id", userId),
-    "read company limits",
-  ) as unknown as { company_id: string; paused_until: string | null; pause_reason: string | null; companies: { apply_limit: number | null; apply_limit_days: number | null } }[];
+  // Only the few that have one are read (every follow was read before: past 1,000 the rest were cut off).
+  const [paused, ruled] = await Promise.all([
+    db.from("user_companies").select("company_id, paused_until, pause_reason").eq("user_id", userId).gt("paused_until", now.toISOString()),
+    db
+      .from("companies")
+      .select("id, apply_limit, apply_limit_days, user_companies!inner()")
+      .eq("user_companies.user_id", userId)
+      .not("apply_limit", "is", null),
+  ]);
+  const pauses = new Map(unwrap(paused, "read company pauses").map((p) => [p.company_id, p]));
+  const rules = new Map(unwrap(ruled, "read company limits").map((c) => [c.id, c]));
   const out = new Map<string, CompanyLimit>();
-  for (const r of rows) {
-    const paused = r.paused_until && new Date(r.paused_until) > now;
-    if (!paused && r.companies.apply_limit == null) continue;
-    out.set(r.company_id, {
-      limit: r.companies.apply_limit, days: r.companies.apply_limit_days,
-      pausedUntil: paused ? r.paused_until : null, reason: paused ? r.pause_reason : null,
+  for (const id of new Set([...pauses.keys(), ...rules.keys()])) {
+    const pause = pauses.get(id);
+    const rule = rules.get(id);
+    out.set(id, {
+      limit: rule?.apply_limit ?? null, days: rule?.apply_limit_days ?? null,
+      pausedUntil: pause?.paused_until ?? null, reason: pause?.pause_reason ?? null,
     });
   }
   return out;

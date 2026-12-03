@@ -1,6 +1,6 @@
 import type { Db } from "@/server/db/types";
 import { z } from "zod";
-import { listCompanies, type Company } from "@/server/modules/companies/companies.service";
+import { listCompanies, type FollowedCompany } from "@/server/modules/companies/companies.service";
 import { getSetting } from "@/server/modules/settings/settings.service";
 import {
   boardSource,
@@ -20,15 +20,18 @@ export {
   finishRun,
   latestWorkerRun,
   listSourceStatus,
+  pruneRuns,
   recentSamples,
+  RUN_RETENTION,
   startRun,
   type FilteredSample,
+  type PruneRunsResult,
   type RunResult,
 } from "./runs.repository";
 export * from "./run-health";
 
 /** A company with its board's latest discovery status. */
-export type BoardHealth = Company & { status: SourceStatus | undefined; problem: string | null };
+export type BoardHealth = FollowedCompany & { status: SourceStatus | undefined; problem: string | null };
 
 /** Everything the Health and Companies pages show about discovery. */
 export type DiscoveryHealth = {

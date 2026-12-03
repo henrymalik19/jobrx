@@ -33,6 +33,7 @@ export {
   listCompanies,
   type BoardCompany,
   type Company,
+  type FollowedCompany,
 } from "./companies.repository";
 
 /**
