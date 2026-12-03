@@ -2,22 +2,42 @@
 
 import { Menu, X } from "lucide-react";
 import { usePathname } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { NavList } from "./nav-links";
 
 /**
  * Navigation on small screens: a Menu button that opens every page, grouped like the
- * desktop sidebar, with the account below. Closes when you go to a page.
+ * desktop sidebar, with the account below. Closes when you go to a page, press Escape,
+ * or tap outside it.
  */
 export function MobileMenu({ admin, children }: { admin: boolean; children: React.ReactNode }) {
   const pathname = usePathname();
   const [open, setOpen] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
   // eslint-disable-next-line react-hooks/set-state-in-effect -- closing the menu is the point of navigating
   useEffect(() => setOpen(false), [pathname]);
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      setOpen(false);
+      button.current?.focus();
+    };
+    const onPointer = (e: PointerEvent) => {
+      if (!root.current?.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener("keydown", onKey);
+    document.addEventListener("pointerdown", onPointer);
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      document.removeEventListener("pointerdown", onPointer);
+    };
+  }, [open]);
   return (
-    <div className="md:hidden">
-      <Button variant="ghost" size="sm" aria-expanded={open} aria-controls="mobile-menu" onClick={() => setOpen((o) => !o)}>
+    <div ref={root} className="md:hidden">
+      <Button ref={button} variant="ghost" size="sm" aria-expanded={open} aria-controls="mobile-menu" onClick={() => setOpen((o) => !o)}>
         {open ? <X /> : <Menu />} Menu
       </Button>
       {open && (

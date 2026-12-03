@@ -133,7 +133,14 @@ async function Jobs({ searchParams }: { searchParams: SearchParams }) {
           <Filters filters={filters} />
         </div>
         {page.total === 0 ? (
-          <p className="text-sm text-muted-foreground">No jobs match these filters.</p>
+          Object.keys(keep).length > 0 ? (
+            <p className="text-sm text-muted-foreground">No jobs match these filters.</p>
+          ) : (
+            <p className="text-sm text-muted-foreground">
+              No jobs yet. They show up here after the next discovery run that finds postings for your{" "}
+              <Link href="/app/search" className="font-medium text-foreground underline underline-offset-2">target roles on Search</Link>.
+            </p>
+          )
         ) : (
           <>
             <Table className={cardsOnPhone.table} containerClassName={scrollingTable.container}>

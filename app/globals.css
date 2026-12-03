@@ -70,9 +70,10 @@
   --accent: oklch(0.962 0.018 272.314);
   --accent-foreground: oklch(0.359 0.144 278.697);
   --destructive: oklch(0.577 0.245 27.325);
-  /* Status colors: needs you (warning), done or good (success), in progress (info). */
-  --warning: oklch(0.666 0.179 58.318);
-  --success: oklch(0.596 0.145 163.225);
+  /* Status colors: needs you (warning), done or good (success), in progress (info). Amber and emerald 700, not
+     600: as text on the light background the 600s were about 3:1, under the 4.5:1 small text needs. */
+  --warning: oklch(0.555 0.163 48.998);
+  --success: oklch(0.508 0.118 165.612);
   --info: oklch(0.546 0.245 262.881);
   --border: oklch(0.928 0.006 264.531);
   --input: oklch(0.928 0.006 264.531);
