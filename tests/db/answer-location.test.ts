@@ -60,7 +60,7 @@ afterAll(async () => {
 
 describe("answering a profile question from the form's list", () => {
   it("answers it here, moves the application on, and leaves the profile's location alone", async () => {
-    const result = await answerQuestion(db, userId, { applicationId: appId, questionId: rowId, answer: "1", save: true });
+    const result = await answerQuestion(db, db, userId, { applicationId: appId, questionId: rowId, answer: "1", save: true });
     expect(result.note).toMatch(/profile is unchanged/);
     expect(result.movedToReview).toBe(true);
     const { data: row } = await db.from("application_questions").select("answer, bucket").eq("id", rowId).single();

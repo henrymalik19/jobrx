@@ -122,24 +122,24 @@ const questionKey = (label: string) => normalize(label).replace(/ /g, "_").slice
  *
  * @returns Where it was saved, or a hint where to change it instead.
  */
-async function saveForReuse(db: Db, userId: string, q: ApplicationQuestion, answer: string): Promise<{ questionId: string | null; note: string }> {
-  const catalog = q.question_id ? (await listQuestions(db)).find((c) => c.id === q.question_id) : undefined;
+async function saveForReuse(db: Db, catalog: Db, userId: string, q: ApplicationQuestion, answer: string): Promise<{ questionId: string | null; note: string }> {
+  const known = q.question_id ? (await listQuestions(db)).find((c) => c.id === q.question_id) : undefined;
   // A pick from the form's own list ("United States") is this form's wording, not a profile value like "Atlanta, GA".
-  if (catalog?.answer_source === "profile" && q.field_type !== "text" && q.field_type !== "textarea") {
-    return { questionId: catalog.id, note: "Answered here; your profile is unchanged, since this was picked from the form's list." };
+  if (known?.answer_source === "profile" && q.field_type !== "text" && q.field_type !== "textarea") {
+    return { questionId: known.id, note: "Answered here; your profile is unchanged, since this was picked from the form's list." };
   }
-  if (catalog?.answer_source === "profile") {
-    return (await saveProfileAnswer(db, userId, catalog.key, answer))
-      ? { questionId: catalog.id, note: "Saved to your profile." }
-      : { questionId: catalog.id, note: "Answered here only; change it on your Profile page to reuse it." };
+  if (known?.answer_source === "profile") {
+    return (await saveProfileAnswer(db, userId, known.key, answer))
+      ? { questionId: known.id, note: "Saved to your profile." }
+      : { questionId: known.id, note: "Answered here only; change it on your Profile page to reuse it." };
   }
-  if (catalog?.answer_source === "criteria") return { questionId: catalog.id, note: "Answered here only; change it on the Search page to reuse it." };
-  if (catalog?.answer_source === "skill_years") return { questionId: catalog.id, note: "Answered here only; set the years on your Profile page to reuse it." };
-  if (catalog && catalog.answer_source !== "answer") return { questionId: catalog.id, note: "Answered here only." };
-  const question = catalog ?? (await ensureQuestion(db, { key: questionKey(q.question), label: q.question, category: "other", answer_type: answerType(q.field_type) }));
+  if (known?.answer_source === "criteria") return { questionId: known.id, note: "Answered here only; change it on the Search page to reuse it." };
+  if (known?.answer_source === "skill_years") return { questionId: known.id, note: "Answered here only; set the years on your Profile page to reuse it." };
+  if (known && known.answer_source !== "answer") return { questionId: known.id, note: "Answered here only." };
+  const question = known ?? (await ensureQuestion(catalog, { key: questionKey(q.question), label: q.question, category: "other", answer_type: answerType(q.field_type) }));
   const value = storedValue(question, answer);
   await saveAnswer(db, userId, question.id, value);
-  await insertAlias(db, { normalized_text: normalize(q.question), question_id: question.id, confirmed: true });
+  await insertAlias(catalog, { normalized_text: normalize(q.question), question_id: question.id, confirmed: true });
   const filled = await fillWaiting(db, userId, q, question.id, value);
   const elsewhere = filled > 0 ? ` Also filled on ${filled} other waiting application${filled === 1 ? "" : "s"}.` : "";
   return { questionId: question.id, note: `Saved; it fills in automatically on the next form that asks.${elsewhere}` };
@@ -197,6 +197,7 @@ const answerInput = z.object({ applicationId: z.string().uuid(), questionId: z.s
  */
 export async function answerQuestion(
   db: Db,
+  catalog: Db,
   userId: string,
   input: { applicationId: string; questionId: string; answer: string; save: boolean; lesson?: string },
 ): Promise<{ note: string; movedToReview: boolean; reapproved: boolean }> {
@@ -205,7 +206,7 @@ export async function answerQuestion(
   const q = app?.questions.find((x) => x.id === questionId);
   if (!app || !q) throw new ValidationError("That question is gone; reload the page.");
   const { answer, value } = parseAnswer(q, raw);
-  const reuse = save ? await saveForReuse(db, userId, q, answer) : { questionId: q.question_id, note: "Saved for this application." };
+  const reuse = save ? await saveForReuse(db, catalog, userId, q, answer) : { questionId: q.question_id, note: "Saved for this application." };
   await updateQuestion(db, q.id, {
     answer, answer_value: value, bucket: "auto", answer_source: "user", user_approved: true, needs_check: false, reason: null,
     question_id: reuse.questionId,
@@ -217,7 +218,7 @@ export async function answerQuestion(
   const stillBlocked = blockingQuestions({ questions: app.questions.filter((x) => x.id !== q.id) });
   const movedToReview = app.status === "needs_input" && stillBlocked.length === 0;
   if (movedToReview) await transition(db, app.id, "queued", "user:answer");
-  const reapproved = movedToReview && (await sentHereByRunner(db, app.id)) && (await reapprove(db, userId, app.id));
+  const reapproved = movedToReview && (await sentHereByRunner(db, app.id)) && (await reapprove(db, catalog, userId, app.id));
   return { note: reuse.note, movedToReview, reapproved };
 }
 
@@ -235,6 +236,7 @@ const isFreeText = (q: ApplicationQuestion) => q.field_type === "textarea" || q.
  */
 export async function answerQuestions(
   db: Db,
+  catalog: Db,
   userId: string,
   input: { applicationId: string; answers: { questionId: string; answer: string }[]; confirmUnchanged?: boolean },
 ): Promise<{ note: string; movedToReview: boolean; reapproved: boolean }> {
@@ -268,7 +270,7 @@ export async function answerQuestions(
       continue;
     }
     const save = !isFreeText(q);
-    const reuse = save ? await saveForReuse(db, userId, q, answer) : { questionId: q.question_id, note: "" };
+    const reuse = save ? await saveForReuse(db, catalog, userId, q, answer) : { questionId: q.question_id, note: "" };
     await updateQuestion(db, q.id, {
       answer, answer_value: value, bucket: "auto", answer_source: "user", user_approved: true, needs_check: false, reason: null,
       question_id: reuse.questionId,
@@ -276,14 +278,14 @@ export async function answerQuestions(
     saved++;
     if (reuse.note.startsWith("Saved")) remembered++;
   }
-  const alsoCleared = await confirmWordings(db, userId, confirmedWordings, app.id);
+  const alsoCleared = await confirmWordings(db, catalog, userId, confirmedWordings, app.id);
   // Read again: a remembered answer can also have filled this application's other questions (and moved it).
   const fresh = saved > 0 ? await getApplication(db, userId, app.id) : null;
   const movedToReview = app.status === "needs_input" && !!fresh && (fresh.status === "queued" || blockingQuestions(fresh).length === 0);
   if (movedToReview && fresh?.status === "needs_input") await transition(db, app.id, "queued", "user:answer");
   // The runner sent it here from a form you'd approved: answered, it goes back to the runner, approved again,
   // unless answers drafted by AI there are still for you to check (then it waits in Ready to approve).
-  const reapproved = movedToReview && (await sentHereByRunner(db, app.id)) && (await reapprove(db, userId, app.id));
+  const reapproved = movedToReview && (await sentHereByRunner(db, app.id)) && (await reapprove(db, catalog, userId, app.id));
   const parts = [
     saved ? `Saved ${saved} ${saved === 1 ? "answer" : "answers"}${remembered ? ` (${remembered} remembered for other applications)` : ""}.` : "",
     cleared ? `Cleared ${cleared} ${cleared === 1 ? "answer" : "answers"}; ${cleared === 1 ? "it's" : "they're"} sent empty.` : "",
@@ -300,11 +302,11 @@ export async function answerQuestions(
  *
  * @returns The ids it moved.
  */
-export async function settleAnswered(db: Db, userId: string, apps: ApplicationListItem[]): Promise<string[]> {
+export async function settleAnswered(db: Db, catalog: Db, userId: string, apps: ApplicationListItem[]): Promise<string[]> {
   const done = apps.filter((a) => a.status === "needs_input" && blockingQuestions(a).length === 0);
   for (const app of done) {
     await transition(db, app.id, "queued", "system:answered");
-    if (await sentHereByRunner(db, app.id)) await reapprove(db, userId, app.id);
+    if (await sentHereByRunner(db, app.id)) await reapprove(db, catalog, userId, app.id);
   }
   return done.map((a) => a.id);
 }
@@ -322,10 +324,10 @@ async function sentHereByRunner(db: Db, applicationId: string): Promise<boolean>
 }
 
 /** Approves it again when nothing on it is left to check; whether it did. */
-async function reapprove(db: Db, userId: string, applicationId: string): Promise<boolean> {
+async function reapprove(db: Db, catalog: Db, userId: string, applicationId: string): Promise<boolean> {
   const app = await getApplication(db, userId, applicationId, { fresh: true });
   if (!app || app.status !== "queued" || app.questions.some((q) => q.bucket === "drafted" || q.needs_check)) return false;
-  await approveApplication(db, userId, applicationId);
+  await approveApplication(db, catalog, userId, applicationId);
   return true;
 }
 
@@ -333,8 +335,10 @@ async function reapprove(db: Db, userId: string, applicationId: string): Promise
  * Approves a queued application (or one that can't be filled automatically, to wait for the
  * apply runner), which confirms the question wordings its
  * answers were matched by (they stop showing "please check").
+ *
+ * @param catalog - A client that may change the shared question wordings: the service role (members only read them).
  */
-export async function approveApplication(db: Db, userId: string, applicationId: string): Promise<void> {
+export async function approveApplication(db: Db, catalog: Db, userId: string, applicationId: string): Promise<void> {
   const app = await getApplication(db, userId, z.string().uuid().parse(applicationId));
   if (!app) throw new ValidationError("That application is gone.");
   await transition(db, app.id, "approved", "user:approve");
@@ -343,7 +347,7 @@ export async function approveApplication(db: Db, userId: string, applicationId: 
       .filter((x) => x.needs_check && x.question_id && x.answer_source !== "drafted")
       .map((x) => [normalize(x.question), x.question_id!]),
   );
-  await confirmWordings(db, userId, wordings, app.id);
+  await confirmWordings(db, catalog, userId, wordings, app.id);
 }
 
 /** Applications whose answers can still change before they're sent. */
@@ -356,9 +360,9 @@ const BEFORE_SENDING: readonly AppStatus[] = ["queued", "needs_input", "manual"]
  *
  * @returns How many other applications had answers marked checked.
  */
-async function confirmWordings(db: Db, userId: string, wordings: Map<string, string>, exceptApplicationId: string): Promise<number> {
+async function confirmWordings(db: Db, catalog: Db, userId: string, wordings: Map<string, string>, exceptApplicationId: string): Promise<number> {
   if (wordings.size === 0) return 0;
-  for (const text of wordings.keys()) await confirmAlias(db, text);
+  for (const [text, questionId] of wordings) await confirmAlias(catalog, text, questionId);
   const same = (await listMatchedChecks(db, userId, BEFORE_SENDING)).filter(
     (r) => r.application_id !== exceptApplicationId && wordings.get(normalize(r.question)) === r.question_id,
   );

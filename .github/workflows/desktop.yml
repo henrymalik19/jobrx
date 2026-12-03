@@ -18,8 +18,9 @@ on:
       - "pnpm-lock.yaml"
       - ".github/workflows/desktop.yml"
 
+# Read-only by default: the build jobs install third-party packages, so only the release job can write.
 permissions:
-  contents: write
+  contents: read
 
 # One release at a time, in push order, so two pushes never take the same version.
 concurrency:
@@ -27,7 +28,26 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Every installed app takes a release within the hour, so nothing is built or released unless the checks pass.
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm lint
+      - run: pnpm test
+
   version:
+    needs: check
     runs-on: ubuntu-latest
     outputs:
       tag: ${{ steps.next.outputs.tag }}
@@ -35,6 +55,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          persist-credentials: false
       - id: next
         run: |
           if [[ "$GITHUB_REF" == refs/tags/desktop-v* ]]; then
@@ -48,7 +69,7 @@ jobs:
           echo "releasing $tag"
 
   build:
-    needs: version
+    needs: [check, version]
     strategy:
       matrix:
         os: [macos-latest, windows-latest]
@@ -63,6 +84,8 @@ jobs:
       CSC_IDENTITY_AUTO_DISCOVERY: "false"
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
@@ -87,6 +110,8 @@ jobs:
   release:
     needs: [version, build]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     env:
       VERSION: ${{ needs.version.outputs.tag }}
       GH_TOKEN: ${{ github.token }}
@@ -95,6 +120,9 @@ jobs:
         with:
           path: installers
           merge-multiple: true
+      # The installed apps open an installer only when its SHA-512 matches the one listed here.
+      - working-directory: installers
+        run: sha512sum -- *.dmg *.exe > SHA512SUMS.txt && cat SHA512SUMS.txt
       - run: |
           subject=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA" -q '.commit.message' | head -1)
           gh release create "$VERSION" installers/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \

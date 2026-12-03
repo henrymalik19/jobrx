@@ -4,6 +4,7 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { ownerContext } from "@/server/auth/require-owner";
+import { catalogClient } from "@/server/db/catalog-client";
 import { blockingQuestions, listApplications, settleAnswered, yourSteps, type ApplicationListItem } from "@/server/modules/applications/applications.service";
 import { classifyByRules, matchEmail } from "@/server/modules/tracking/classify";
 import { listUnmatchedEmails, listUnsortedEmails, type UnmatchedEmail } from "@/server/modules/tracking/tracking.service";
@@ -170,7 +171,7 @@ async function Todo({ searchParams }: { searchParams: SearchParams }) {
     listApplications(db, owner.id, ["approved", "manual", "submitted", "confirmed", "responded", "interviewing", "offer"]),
   ]);
   // One in Missing answers with nothing left to answer moves on now, so it isn't listed as waiting on you.
-  const moved = await settleAnswered(db, owner.id, found).catch(() => [] as string[]);
+  const moved = await settleAnswered(db, catalogClient(), owner.id, found).catch(() => [] as string[]);
   const listed = moved.length ? await listApplications(db, owner.id, TABS.flatMap((t) => t.statuses)) : found;
   const unsorted = await listUnsortedEmails(
     db,

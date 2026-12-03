@@ -2,7 +2,7 @@
 // days"). The rule lives on the company (the same for everyone); when you can apply there again lives on
 // your follow of it (user_companies.paused_until). Until then nothing new is prepared there.
 import type { Db } from "@/server/db/types";
-import { check, unwrap } from "@/server/core/errors";
+import { check, unwrap, ValidationError } from "@/server/core/errors";
 import { IllegalTransitionError, transition } from "@/server/modules/applications/applications.repository";
 import { deleteApplication } from "@/server/modules/prepare/prepare.repository";
 
@@ -34,10 +34,47 @@ export function parseApplyLimit(text: string): { count: number; days: number } |
   return count > 0 && days > 0 && Number.isFinite(count) && Number.isFinite(days) ? { count, days } : null;
 }
 
+/** A company's message saying you reached its limit on applications. */
+export const LIMIT_MESSAGE = /application limit|limit(ing)? applications|maximum number of applications/i;
+
+/** The most a saved rule may say: beyond this it's a misread message, not a limit. */
+const MAX_LIMIT_COUNT = 100;
+const MAX_LIMIT_DAYS = 730;
+
 /**
- * A company refused an application because you reached its limit: the rule is saved on the company (when
- * the message states it), you're paused there until a slot frees up (the oldest application you sent in
- * the window, plus the window; from now when none were sent through Jobrx), and your other applications
+ * Saves the limit a company's refusal states on the company (the rule is the same for everyone). Members can't
+ * write companies, so this runs on the server with the service client, for the runner (/api/runner/apply-limit):
+ * only for an application of yours that was skipped, at its own company, and only a rule the message states.
+ *
+ * @param admin - The service-role client, which writes companies.
+ * @param userDb - Your own client: the application must be yours.
+ * @returns The rule saved, or null when the message states none.
+ * @throws {@link ValidationError} when the application isn't yours, or wasn't skipped.
+ */
+export async function saveApplyLimit(
+  admin: Db,
+  userDb: Db,
+  userId: string,
+  applicationId: string,
+  said: string,
+): Promise<{ count: number; days: number } | null> {
+  if (!LIMIT_MESSAGE.test(said)) return null;
+  const rule = parseApplyLimit(said);
+  if (!rule || rule.count > MAX_LIMIT_COUNT || rule.days > MAX_LIMIT_DAYS) return null;
+  const { data, error } = await userDb.from("applications").select("status, jobs!inner(company_id)").eq("id", applicationId).eq("user_id", userId).maybeSingle();
+  if (error) throw new Error(`read application: ${error.message}`);
+  const app = data as unknown as { status: string; jobs: { company_id: string | null } } | null;
+  if (!app) throw new ValidationError("No such application.");
+  if (app.status !== "skipped") throw new ValidationError("Only a skipped application tells a company's limit.");
+  if (!app.jobs.company_id) return null;
+  check(await admin.from("companies").update({ apply_limit: rule.count, apply_limit_days: rule.days }).eq("id", app.jobs.company_id), "save apply limit");
+  return rule;
+}
+
+/**
+ * A company refused an application because you reached its limit (its rule goes on the company through
+ * {@link saveApplyLimit}, on the server): you're paused there until a slot frees up (the oldest application you
+ * sent in the window, plus the window; from now when none were sent through Jobrx), and your other applications
  * there not sent yet are skipped with the same reason.
  *
  * @returns When you can apply there again, and how many waiting applications were skipped.
@@ -52,7 +89,6 @@ export async function recordLimitReached(
   const job = unwrap(await db.from("jobs").select("company_id, company_name").eq("id", jobId).single(), "read job");
   if (!job.company_id) return null;
   const rule = parseApplyLimit(said);
-  if (rule) check(await db.from("companies").update({ apply_limit: rule.count, apply_limit_days: rule.days }).eq("id", job.company_id), "save apply limit");
   const days = rule?.days ?? DEFAULT_LIMIT_DAYS;
 
   const sent = unwrap(

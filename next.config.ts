@@ -20,6 +20,22 @@ const nextConfig: NextConfig = {
     APP_VERSION_MESSAGE: (process.env.VERCEL_GIT_COMMIT_MESSAGE || git("log", "-1", "--format=%s")).split("\n")[0].slice(0, 200),
     APP_BUILT_AT: new Date().toISOString(),
   },
+  poweredByHeader: false,
+  // On every response: no other site may show Jobrx in a frame (clickjacking the Approve or Settings buttons), a
+  // file is never read as another type than it says, and links to other sites carry only the origin.
+  async headers() {
+    return [
+      {
+        source: "/:path*",
+        headers: [
+          { key: "Content-Security-Policy", value: "frame-ancestors 'self'" },
+          { key: "X-Frame-Options", value: "SAMEORIGIN" },
+          { key: "X-Content-Type-Options", value: "nosniff" },
+          { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
+        ],
+      },
+    ];
+  },
   cacheComponents: true,
   partialPrefetching: true,
   // Review and Needs you became the To do page and Companies moved to Admin; old links (digest emails) still land.

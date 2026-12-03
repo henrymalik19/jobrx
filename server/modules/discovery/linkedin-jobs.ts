@@ -8,18 +8,47 @@ import { insertDiscoveredJobs, type NewJob } from "@/server/modules/jobs/jobs.re
 import { unwrap } from "@/server/core/errors";
 import { dedupKey } from "@/shared/text";
 
-/** One job as read from LinkedIn's job page. */
-export const linkedinJobSchema = z.object({
-  id: z.string().regex(/^\d{5,20}$/),
-  title: z.string().min(1).max(300),
-  company: z.string().min(1).max(200),
-  location: z.string().max(200).nullable(),
-  remoteType: z.enum(["remote", "hybrid", "onsite", "unknown"]),
-  salaryMin: z.number().int().positive().nullable(),
-  salaryMax: z.number().int().positive().nullable(),
-  description: z.string().max(40_000),
-  postedAt: z.string().datetime().nullable(),
-});
+/**
+ * Text from a job page as plain text: tags, control and invisible format characters removed, spaces collapsed
+ * (line breaks kept, at most one blank line in a row when `lines`). These jobs are shared with everyone who follows
+ * the company and go into Claude prompts, so nothing a page (or a runner) sends gets in as markup.
+ */
+export function plainText(text: string, opts: { lines?: boolean } = {}): string {
+  const stripped = text
+    .replace(/<(script|style)[\s\S]*?<\/\1>/gi, " ")
+    .replace(/<[^>]*>/g, " ")
+    .replace(/[<>]/g, " ")
+    .replace(/\r\n?/g, "\n")
+    .replace(/[\p{Cf}]|[^\P{Cc}\n\t]/gu, " ");
+  return opts.lines
+    ? stripped.replace(/[ \t]+/g, " ").replace(/ *\n */g, "\n").replace(/\n{3,}/g, "\n\n").trim()
+    : stripped.replace(/\s+/g, " ").trim();
+}
+
+/** The most a salary from a job page can be (a bigger number is a misread, not a salary). */
+const MAX_SALARY = 10_000_000;
+const oneLine = (max: number) => z.string().max(max * 2).transform((s) => plainText(s).slice(0, max));
+
+/** One job as read from LinkedIn's job page; only these fields, checked and turned to plain text. */
+export const linkedinJobSchema = z
+  .object({
+    id: z.string().regex(/^\d{5,20}$/),
+    title: oneLine(300).pipe(z.string().min(1)),
+    company: oneLine(200).pipe(z.string().min(1)),
+    location: oneLine(200).nullable().transform((s) => s || null),
+    remoteType: z.enum(["remote", "hybrid", "onsite", "unknown"]),
+    salaryMin: z.number().int().positive().max(MAX_SALARY).nullable(),
+    salaryMax: z.number().int().positive().max(MAX_SALARY).nullable(),
+    description: z.string().max(40_000).transform((s) => plainText(s, { lines: true })),
+    postedAt: z
+      .string()
+      .datetime()
+      .nullable()
+      // A date in the future is a misread: none.
+      .transform((d) => (d && new Date(d).getTime() > Date.now() + 86_400_000 ? null : d)),
+  })
+  .strict()
+  .refine((j) => j.salaryMin == null || j.salaryMax == null || j.salaryMin <= j.salaryMax, { message: "salaryMin is above salaryMax" });
 /** A job read from LinkedIn. */
 export type LinkedInJob = z.infer<typeof linkedinJobSchema>;
 

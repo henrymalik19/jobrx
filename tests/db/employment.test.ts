@@ -24,11 +24,11 @@ afterAll(async () => {
 describe("saving a job", () => {
   it("clears the end month when it's marked as where you work now", async () => {
     const job = { employer: "Endco", title: "Engineer", start_date: "2022-03", responsibilities: "", skills: "" };
-    await saveEmployment(db, userId, { ...job, end_date: "2024-06" });
+    await saveEmployment(db, db, userId, { ...job, end_date: "2024-06" });
     const { data: saved } = await db.from("employments").select("id, end_date, is_current").eq("user_id", userId).eq("employer", "Endco").single();
     expect(saved).toMatchObject({ end_date: "2024-06-01", is_current: false });
 
-    await saveEmployment(db, userId, { ...job, end_date: "2024-06", is_current: "on" }, saved!.id);
+    await saveEmployment(db, db, userId, { ...job, end_date: "2024-06", is_current: "on" }, saved!.id);
     const { data: now } = await db.from("employments").select("end_date, is_current").eq("id", saved!.id).single();
     expect(now).toEqual({ end_date: null, is_current: true });
   });

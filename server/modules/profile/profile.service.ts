@@ -17,6 +17,8 @@ import {
   detachSkillFromJobs,
   ensureSkills,
   hasEmployment,
+  MAX_SKILL_NAME,
+  MAX_SKILLS_AT_ONCE,
   insertCertification,
   insertEducation,
   insertEmployment,
@@ -130,7 +132,7 @@ const employmentInput = z
  *
  * @throws {@link ValidationError} for bad input, or a job that isn't the user's.
  */
-export async function saveEmployment(db: Db, userId: string, input: Record<string, unknown>, id?: string): Promise<void> {
+export async function saveEmployment(db: Db, catalog: Db, userId: string, input: Record<string, unknown>, id?: string): Promise<void> {
   const { responsibilities, skills, ...job } = parse(employmentInput, input);
   let employmentId: string;
   if (id) {
@@ -141,7 +143,7 @@ export async function saveEmployment(db: Db, userId: string, input: Record<strin
     employmentId = await insertEmployment(db, userId, job);
   }
   await insertResponsibilities(db, responsibilities.map((text, i) => ({ employment_id: employmentId, text, sort_order: i })));
-  const skillIds = await ensureSkills(db, skills);
+  const skillIds = await ensureSkills(catalog, skills);
   await setEmploymentSkills(db, employmentId, [...skillIds.values()]);
   await upsertUserSkills(db, userId, [...skillIds.values()].map((skill_id) => ({ skill_id })), true);
 }
@@ -174,10 +176,12 @@ export async function addCertification(db: Db, userId: string, input: Record<str
 }
 
 /** Adds skills you have (comma-separated names). @throws {@link ValidationError} */
-export async function addSkills(db: Db, userId: string, names: unknown): Promise<number> {
+export async function addSkills(db: Db, catalog: Db, userId: string, names: unknown): Promise<number> {
   const skills = list(names);
   if (skills.length === 0) throw new ValidationError("Enter at least one skill.");
-  const ids = await ensureSkills(db, skills);
+  if (skills.length > MAX_SKILLS_AT_ONCE) throw new ValidationError(`Add at most ${MAX_SKILLS_AT_ONCE} skills at once.`);
+  const ids = await ensureSkills(catalog, skills);
+  if (ids.size === 0) throw new ValidationError(`Enter skill names of up to ${MAX_SKILL_NAME} characters.`);
   await upsertUserSkills(db, userId, [...ids.values()].map((skill_id) => ({ skill_id })), true);
   return ids.size;
 }
@@ -209,11 +213,11 @@ export async function removeSkill(db: Db, userId: string, skillId: string, opts:
  *
  * @throws {@link ValidationError} when nothing valid is left to merge.
  */
-export async function mergeSkills(db: Db, userId: string, keepId: string, mergeIds: string[]): Promise<number> {
+export async function mergeSkills(db: Db, catalog: Db, userId: string, keepId: string, mergeIds: string[]): Promise<number> {
   const keep = z.string().uuid().parse(keepId);
   const ids = [...new Set(mergeIds.map((m) => z.string().uuid().parse(m)))].filter((m) => m !== keep);
   if (ids.length === 0) throw new ValidationError("Pick a different skill to merge into.");
-  for (const id of ids) await mergeUserSkill(db, userId, keep, id);
+  for (const id of ids) await mergeUserSkill(db, catalog, userId, keep, id);
   return ids.length;
 }
 
@@ -298,7 +302,7 @@ export async function importProfile(db: Db, userId: string, data: ProfileImport)
   if (await hasEmployment(db, userId)) return false;
   await saveProfile(db, userId, data.profile);
   for (const a of data.workAuthorizations) await saveWorkAuthorization(db, userId, a);
-  for (const job of data.employment) await saveEmployment(db, userId, job);
+  for (const job of data.employment) await saveEmployment(db, db, userId, job);
   for (const e of data.education) await addEducation(db, userId, e);
   const ids = await ensureSkills(db, data.skills.map((s) => s.name));
   await upsertUserSkills(

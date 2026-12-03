@@ -459,21 +459,25 @@ export async function prepareJob(
 }
 
 async function ensureQuestionCached(
-  db: Db,
+  catalog: Db,
   ctx: RunContext,
   question: { key: string; label: string; category: string; answer_type: string },
 ): Promise<Question> {
   const existing = ctx.questions.get(question.key);
   if (existing) return existing;
-  const created = await ensureQuestion(db, question as Parameters<typeof ensureQuestion>[1]);
+  const created = await ensureQuestion(catalog, question as Parameters<typeof ensureQuestion>[1]);
   ctx.questions.set(created.key, created);
   ctx.questionsById.set(created.id, created);
   return created;
 }
 
-/** Turns one classification into a filled row, or "draft" for open-ended questions. */
+/**
+ * Turns one classification into a filled row, or "draft" for open-ended questions.
+ *
+ * @param catalog - A client that may add to the shared question and skill catalogs: the service role.
+ */
 async function applyClassification(
-  db: Db,
+  catalog: Db,
   { row, q }: { row: Draft; q: FormQuestion },
   c: ClassifiedQuestion,
   ctx: RunContext,
@@ -496,9 +500,9 @@ async function applyClassification(
     }
     case "catalog": {
       const known = c.question_key ? ctx.questions.get(c.question_key) : undefined;
-      const question = known ?? (c.new_question ? await ensureQuestionCached(db, ctx, c.new_question) : undefined);
+      const question = known ?? (c.new_question ? await ensureQuestionCached(catalog, ctx, c.new_question) : undefined);
       if (!question) return { bucket: "needs_user", reason: c.reason };
-      const skillId = question.answer_source === "skill_years" && c.skill ? await resolveSkillId(db, c.skill) : null;
+      const skillId = question.answer_source === "skill_years" && c.skill ? await resolveSkillId(catalog, c.skill) : null;
       if (c.confidence < ALIAS_CONFIDENCE) {
         return { question_id: question.id, bucket: "needs_user", reason: `not sure this is "${question.label}"` };
       }
@@ -510,7 +514,7 @@ async function applyClassification(
         confidence: c.confidence,
         confirmed: false,
       };
-      await insertAlias(db, alias);
+      await insertAlias(catalog, alias);
       const stamp = new Date().toISOString();
       ctx.aliases.set(alias.normalized_text, { ...alias, created_at: stamp, updated_at: stamp });
       return answerFromQuestion(row, q, question, ctx, { inverted: c.polarity === "inverted", confirmed: false, skillId });
@@ -637,7 +641,7 @@ export async function runPrepare(deps: PrepareDeps): Promise<{ runId: string; co
       if (result.error) log(`${candidate.job.id}: ${result.error}`);
     }
     // Applications prepared under older answering rules: their open questions sorted again, once.
-    const rechecked = await recheckOpenQuestions({ db, userId, call: deps.call, now, log }, { onlyOutdated: true }).catch((err) => {
+    const rechecked = await recheckOpenQuestions({ db, catalog: db, userId, call: deps.call, now, log }, { onlyOutdated: true }).catch((err) => {
       log(`recheck failed: ${err instanceof Error ? err.message : String(err)}`);
       return null;
     });
@@ -773,7 +777,11 @@ const isFromYou = (q: { answer: string | null; answer_source: string | null; que
  * profile save), it only does what needs no Claude.
  */
 export async function recheckOpenQuestions(
-  deps: Pick<PrepareDeps, "db" | "userId" | "now" | "log"> & { call?: StructuredCall },
+  deps: Pick<PrepareDeps, "db" | "userId" | "now" | "log"> & {
+    call?: StructuredCall;
+    /** A client that may add to the shared question and skill catalogs: the service role (members only read them). */
+    catalog: Db;
+  },
   opts: { applicationIds?: string[]; concurrency?: number; onlyOutdated?: boolean } = {},
 ): Promise<RecheckCounts> {
   const { db, userId, now = () => new Date(), log = () => {} } = deps;
@@ -860,7 +868,7 @@ export async function recheckOpenQuestions(
       const byIndex = new Map((output?.questions ?? []).map((c) => [c.index, c]));
       for (const item of unknown) {
         const c = byIndex.get(item.row._index);
-        if (c) results.set(item.id, await applyClassification(db, item, c, actx));
+        if (c) results.set(item.id, await applyClassification(deps.catalog, item, c, actx));
       }
     }
 

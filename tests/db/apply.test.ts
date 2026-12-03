@@ -20,7 +20,7 @@ import type { FieldAnswer } from "@/server/modules/apply/field-mapping";
 import { markPostingClosed } from "@/server/modules/apply/posting-closed";
 import type { FillStep } from "@/server/modules/apply/fill-plan";
 import { APPLY_RUNS_BUCKET, listApplyRuns, listRunFilters, saveApplyRun } from "@/server/modules/apply/apply-runs";
-import { companiesAtLimit } from "@/server/modules/companies/apply-limits";
+import { companiesAtLimit, saveApplyLimit as saveApplyLimitOnServer } from "@/server/modules/companies/apply-limits";
 import type {} from "./setup";
 import { testUser } from "./users";
 
@@ -258,7 +258,9 @@ describe("apply runner", () => {
     const other = await addApproved("limit-other");
     const [job] = (await listReadyToApply(db, userId, ["greenhouse"])).filter((a) => a.id === id);
     const { driver, submits } = fakeDriver({ refused: "You have reached the application limit. We are limiting applications to a total of 2 jobs over a span of 60 days." });
-    const outcome = await applyOne(deps(driver), job);
+    // The runner hands the company's rule to the app, which saves it on the (shared) company.
+    const saveApplyLimit = (appId: string, text: string) => saveApplyLimitOnServer(db, db, userId, appId, text).then(() => undefined);
+    const outcome = await applyOne({ ...deps(driver), saveApplyLimit }, job);
     expect(outcome).toMatchObject({ result: "handed_back", closeTab: true, reason: expect.stringContaining("won't take this application") });
     expect(submits).toHaveLength(0);
     expect((await app(id)).status).toBe("skipped");
@@ -592,7 +594,7 @@ describe("apply runner", () => {
     }
   });
 
-  it("expires an application whose LinkedIn posting stopped taking applications, and marks the job closed", async () => {
+  it("expires an application whose LinkedIn posting stopped taking applications, and tells the app", async () => {
     const id = await addApproved("closed-posting");
     const { data: row } = await db.from("applications").select("job_id").eq("id", id).single();
     await db.from("jobs").update({ source: "linkedin", closed_at: null }).eq("id", row!.job_id);
@@ -606,14 +608,16 @@ describe("apply runner", () => {
     expect(after).toEqual({ status: "expired", apply_note: "The posting is no longer accepting applications." });
     expect(told).toEqual([id]);
 
-    // What the app does when told: the job is marked closed, once; only a LinkedIn job, only yours.
-    expect(await markPostingClosed(db, db, userId, id)).toBe(true);
+    // What the app does when told: the job is marked closed, once, when its own check of the posting agrees
+    // (see member-writes.test.ts); only a LinkedIn job, only yours.
+    const closed = async () => "closed" as const;
+    expect(await markPostingClosed(db, db, userId, id, closed)).toEqual({ expired: false, closed: true });
     const { data: closedJob } = await db.from("jobs").select("closed_at").eq("id", row!.job_id).single();
     expect(closedJob!.closed_at).not.toBeNull();
-    expect(await markPostingClosed(db, db, userId, id)).toBe(false);
-    await expect(markPostingClosed(db, db, randomUUID(), id)).rejects.toThrow(/no such application/i);
+    expect(await markPostingClosed(db, db, userId, id, closed)).toEqual({ expired: false, closed: false });
+    await expect(markPostingClosed(db, db, randomUUID(), id, closed)).rejects.toThrow(/no such application/i);
     await db.from("jobs").update({ source: "greenhouse", closed_at: null }).eq("id", row!.job_id);
-    await expect(markPostingClosed(db, db, userId, id)).rejects.toThrow(/only a linkedin posting/i);
+    await expect(markPostingClosed(db, db, userId, id, closed)).rejects.toThrow(/only a linkedin posting/i);
   });
 
   it("picks your profile's email where LinkedIn offers a choice of emails, over its primary one", async () => {

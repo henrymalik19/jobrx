@@ -20,7 +20,7 @@ import { asPickerDate, buildFillPlan, changedFields, sameText, type FillStep } f
 import { listFieldMappings, recordFieldOutcome, type FieldAnswer, type FieldMapping } from "./field-mapping";
 import { usesLinkedInResume } from "./linkedin-resume";
 import { applicationHref, notify } from "@/server/modules/notifications/in-app";
-import { LIMIT_CAUSE, recordLimitReached } from "@/server/modules/companies/apply-limits";
+import { LIMIT_CAUSE, LIMIT_MESSAGE, recordLimitReached } from "@/server/modules/companies/apply-limits";
 
 /** ATSs the runner can fill (by field name). */
 export const APPLY_ATS = ["greenhouse", "ashby", "lever", "linkedin"] as const;
@@ -160,10 +160,15 @@ export type ApplyDeps = {
    */
   askInApp?: (applicationId: string, questions: QuestionToAsk[]) => Promise<string>;
   /**
-   * Tells the app an application's posting is closed (the runner can't mark a job itself): the job leaves the
-   * open ones, so others' applications there expire too.
+   * Tells the app an application's posting is closed (the runner can't mark a job itself). The app closes the
+   * shared job only when its own check of the posting agrees.
    */
   postingClosed?: (applicationId: string) => Promise<void>;
+  /**
+   * Saves the limit a company's refusal states on the company (shared, so only the server writes it). Without
+   * it you're still paused there; the rule just isn't learned.
+   */
+  saveApplyLimit?: (applicationId: string, said: string) => Promise<void>;
   /**
    * What you asked of this form from the app since it last asked (submit it, or hand it back), once; null when
    * nothing. Without it, nothing is asked.
@@ -228,8 +233,8 @@ async function handBack(deps: ApplyDeps, app: ApplyJob, reason: string): Promise
 
 /**
  * The posting stopped taking applications before this one was sent: Expired (as discovery expires one whose
- * posting left its board), with no hand-back, since there's nothing to apply to. The app is told so the job
- * is marked closed.
+ * posting left its board), with no hand-back, since there's nothing to apply to. The app is told, and closes
+ * the shared job if its own check of the posting agrees.
  */
 async function postingClosed(deps: ApplyDeps, app: ApplyJob): Promise<Extract<ApplyOutcome, { result: "closed" }>> {
   const note = "The posting is no longer accepting applications.";
@@ -277,7 +282,7 @@ const YOUR_STEPS_WAIT_MS = 60 * 60_000;
  */
 const FINAL_REFUSAL = /application limit|limit(ing)? applications|maximum number of applications|already (applied|submitted)|no longer accepting applications/i;
 /** The part of {@link FINAL_REFUSAL} that's a limit on how many you can send there. */
-const LIMIT = /application limit|limit(ing)? applications|maximum number of applications/i;
+const LIMIT = LIMIT_MESSAGE;
 
 /** The company won't take this application: it's skipped with what they said (nothing to retry or finish by hand). */
 async function notTaken(deps: ApplyDeps, app: ApplyJob, said: string): Promise<Extract<ApplyOutcome, { result: "handed_back" }>> {
@@ -288,6 +293,8 @@ async function notTaken(deps: ApplyDeps, app: ApplyJob, said: string): Promise<E
   await transition(deps.db, app.id, "skipped", LIMIT.test(said) ? LIMIT_CAUSE : "worker:not_taken", { reason });
   // A limit on applications: paused there until a slot frees up, and the others there not sent yet skipped.
   if (LIMIT.test(said) && app.job_id) {
+    // The rule goes on the company (shared), which only the server writes.
+    await deps.saveApplyLimit?.(app.id, said).catch((err) => deps.log(`${app.id}: couldn't save the company's limit: ${(err as Error).message}`));
     const limit = await recordLimitReached(deps.db, deps.userId, app.job_id, said, new Date()).catch((err) => {
       deps.log(`${app.id}: couldn't record the limit: ${(err as Error).message}`);
       return null;

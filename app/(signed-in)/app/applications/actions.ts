@@ -4,6 +4,7 @@ import { refresh } from "next/cache";
 import { redirect } from "next/navigation";
 import { after } from "next/server";
 import { ownerContext } from "@/server/auth/require-owner";
+import { catalogClient } from "@/server/db/catalog-client";
 import type { Db } from "@/server/db/types";
 import { isTabId, laneHref, laneItems, lanePosition, type TabId } from "../todo/lanes";
 import { createClaudeCaller, DRAFTING_MODEL } from "@/server/integrations/anthropic/claude";
@@ -24,7 +25,7 @@ export async function answerQuestionsAction(_prev: FormMessageState, formData: F
     .map(([key, value]) => ({ questionId: key.slice("answer:".length), answer: String(value) }));
   try {
     const applicationId = text(formData, "application_id");
-    const result = await answerQuestions(db, owner.id, { applicationId, answers, confirmUnchanged: formData.get("confirm") === "1" });
+    const result = await answerQuestions(db, catalogClient(), owner.id, { applicationId, answers, confirmUnchanged: formData.get("confirm") === "1" });
     // Ready to review now: its resume is made from your profile as it is, after this response.
     if (result.movedToReview && !result.reapproved) {
       after(() => ensureResume({ db, userId: owner.id, call: createClaudeCaller(DRAFTING_MODEL) }, applicationId).catch(() => undefined));
@@ -60,7 +61,7 @@ export async function approveAction(_prev: FormMessageState, formData: FormData)
     // The runner attaches a resume that matches your profile now: made first when it's missing or out of
     // date. If it can't be (the Claude budget), the one it has is sent.
     await ensureResume({ db, userId: owner.id, call: createClaudeCaller(DRAFTING_MODEL) }, applicationId).catch(() => null);
-    await approveApplication(db, owner.id, applicationId);
+    await approveApplication(db, catalogClient(), owner.id, applicationId);
   } catch (err) {
     if (err instanceof ValidationError || err instanceof IllegalTransitionError) return { error: err.message };
     throw err;

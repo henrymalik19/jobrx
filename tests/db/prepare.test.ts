@@ -200,7 +200,7 @@ describe("prepare", () => {
   it("answering a Needs-you question with save moves it to Review and fills the next form", async () => {
     const before = await application("plain");
     const clearanceRow = before.application_questions.find((r) => r.field_name === "q_clear")! ;
-    const result = await answerQuestion(db, userId, { applicationId: before.id, questionId: clearanceRow.id, answer: "0", save: true });
+    const result = await answerQuestion(db, db, userId, { applicationId: before.id, questionId: clearanceRow.id, answer: "0", save: true });
     expect(result.movedToReview).toBe(true);
     expect((await application("plain")).status).toBe("queued");
 
@@ -228,7 +228,7 @@ describe("prepare", () => {
     const [a, b] = [await application("twinA"), await application("twinB")];
     expect([a.status, b.status]).toEqual(["needs_input", "needs_input"]);
 
-    const result = await answerQuestion(db, userId, { applicationId: a.id, questionId: a.application_questions[0].id, answer: "1", save: true });
+    const result = await answerQuestion(db, db, userId, { applicationId: a.id, questionId: a.application_questions[0].id, answer: "1", save: true });
     expect(result.note).toMatch(/Also filled on 1 other waiting application/);
     const filled = await application("twinB");
     expect(filled.status).toBe("queued");

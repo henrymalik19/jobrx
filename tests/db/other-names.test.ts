@@ -52,8 +52,8 @@ afterAll(async () => {
 
 describe("linking an email by hand", () => {
   it("remembers the name the company's email came under", async () => {
-    await linkEmail(db, userId, await email(`Onepay${tag} Hiring Team <no-reply@ashbyhq.com>`), appId);
-    await linkEmail(db, userId, await email(`Oneapp${tag} Recruiting <no-reply@ashbyhq.com>`), appId);
+    await linkEmail(db, db, userId, await email(`Onepay${tag} Hiring Team <no-reply@ashbyhq.com>`), appId);
+    await linkEmail(db, db, userId, await email(`Oneapp${tag} Recruiting <no-reply@ashbyhq.com>`), appId);
     const { data } = await db.from("companies").select("other_names").eq("id", companyId).single();
     expect(data!.other_names).toEqual([`Onepay${tag}`]);
   });
