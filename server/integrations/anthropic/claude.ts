@@ -18,6 +18,8 @@ export type StructuredResult<T> = {
   usage: TokenUsage;
   /** Why `output` is null, when it is. */
   error?: string;
+  /** Came from a Message Batch whose usage was already recorded when its results were collected. */
+  batched?: boolean;
 };
 
 /** What a structured call needs. */
@@ -27,10 +29,41 @@ export type StructuredRequest<T> = {
   schema: z.ZodType<T>;
   maxTokens?: number;
   effort?: "low" | "medium" | "high";
+  /** What the call is for and which job, so a batching caller can hold one request per job and purpose. */
+  tag?: { purpose: string; jobId: string };
 };
 
 /** A structured call: system + user prompt in, schema-shaped JSON out. */
 export type StructuredCall = <T>(request: StructuredRequest<T>) => Promise<StructuredResult<T>>;
+
+/**
+ * The Messages API request for a structured call. The same body goes to a
+ * direct call and into a Message Batch, so both cache the system prompt alike.
+ */
+export function structuredParams<T>(model: string, { system, user, schema, maxTokens = 4000, effort = "low" }: StructuredRequest<T>) {
+  return {
+    model,
+    max_tokens: maxTokens,
+    system: [{ type: "text" as const, text: system, cache_control: { type: "ephemeral" as const } }],
+    messages: [{ role: "user" as const, content: user }],
+    output_config: { format: zodOutputFormat(schema), effort },
+  };
+}
+
+/**
+ * The JSON a finished structured-output message holds (its text, parsed), or why
+ * there is none: refused, cut off at max_tokens, or not JSON. Not schema-checked.
+ */
+export function messageJson(message: Anthropic.Message): { json: unknown } | { error: string } {
+  if (message.stop_reason === "refusal") return { error: `refused (${message.stop_details?.category ?? "no category"})` };
+  if (message.stop_reason === "max_tokens") return { error: "hit max_tokens" };
+  const text = message.content.flatMap((b) => (b.type === "text" ? [b.text] : [])).join("");
+  try {
+    return { json: JSON.parse(text) };
+  } catch {
+    return { error: "output was not JSON" };
+  }
+}
 
 /**
  * Creates a structured caller backed by the Anthropic API (key from
@@ -40,14 +73,8 @@ export type StructuredCall = <T>(request: StructuredRequest<T>) => Promise<Struc
  * @param model - Defaults to {@link SCORING_MODEL}.
  */
 export function createClaudeCaller(model: string = SCORING_MODEL, client: Anthropic = new Anthropic()): StructuredCall {
-  return async function call<T>({ system, user, schema, maxTokens = 4000, effort = "low" }: StructuredRequest<T>) {
-    const response = await client.messages.parse({
-      model,
-      max_tokens: maxTokens,
-      system: [{ type: "text", text: system, cache_control: { type: "ephemeral" } }],
-      messages: [{ role: "user", content: user }],
-      output_config: { format: zodOutputFormat(schema), effort },
-    });
+  return async function call<T>(request: StructuredRequest<T>) {
+    const response = await client.messages.parse(structuredParams(model, request));
     const usage: TokenUsage = response.usage;
     const failed = (error: string): StructuredResult<T> => ({ output: null, model, usage, error });
     if (response.stop_reason === "refusal") {

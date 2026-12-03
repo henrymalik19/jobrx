@@ -487,16 +487,42 @@ isOneToOne: false
       referencedColumns: ["id"]
     }
                   ]
-                },"llm_calls": {
+                },"llm_batch_requests": {
                   Row: {
-                    "cache_read_tokens": number,"cache_write_tokens": number,"cost_usd": number,"created_at": string,"id": string,"input_tokens": number,"job_id": string | null,"model": string,"output_tokens": number,"purpose": string,"updated_at": string,"user_id": string
+                    "batch_id": string | null,"created_at": string,"error": string | null,"estimated_cost_usd": number,"id": string,"job_id": string,"model": string,"output": Json | null,"purpose": string,"request_hash": string,"status": string,"updated_at": string,"user_id": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "cache_read_tokens"?: number,"cache_write_tokens"?: number,"cost_usd"?: number,"created_at"?: string,"id"?: string,"input_tokens"?: number,"job_id"?: string | null,"model": string,"output_tokens"?: number,"purpose": string,"updated_at"?: string,"user_id"?: string
+                    "batch_id"?: string | null,"created_at"?: string,"error"?: string | null,"estimated_cost_usd": number,"id"?: string,"job_id": string,"model": string,"output"?: Json | null,"purpose": string,"request_hash": string,"status"?: string,"updated_at"?: string,"user_id": string
                   }
                   Update: {
-                    "cache_read_tokens"?: number,"cache_write_tokens"?: number,"cost_usd"?: number,"created_at"?: string,"id"?: string,"input_tokens"?: number,"job_id"?: string | null,"model"?: string,"output_tokens"?: number,"purpose"?: string,"updated_at"?: string,"user_id"?: string
+                    "batch_id"?: string | null,"created_at"?: string,"error"?: string | null,"estimated_cost_usd"?: number,"id"?: string,"job_id"?: string,"model"?: string,"output"?: Json | null,"purpose"?: string,"request_hash"?: string,"status"?: string,"updated_at"?: string,"user_id"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "llm_batch_requests_job_id_fkey"
+      columns: ["job_id"]
+isOneToOne: false
+      referencedRelation: "jobs"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "llm_batch_requests_user_id_fkey"
+      columns: ["user_id"]
+isOneToOne: false
+      referencedRelation: "users"
+      referencedColumns: ["id"]
+    }
+                  ]
+                },"llm_calls": {
+                  Row: {
+                    "batch": boolean,"cache_read_tokens": number,"cache_write_tokens": number,"cost_usd": number,"created_at": string,"id": string,"input_tokens": number,"job_id": string | null,"model": string,"output_tokens": number,"purpose": string,"updated_at": string,"user_id": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "batch"?: boolean,"cache_read_tokens"?: number,"cache_write_tokens"?: number,"cost_usd"?: number,"created_at"?: string,"id"?: string,"input_tokens"?: number,"job_id"?: string | null,"model": string,"output_tokens"?: number,"purpose": string,"updated_at"?: string,"user_id"?: string
+                  }
+                  Update: {
+                    "batch"?: boolean,"cache_read_tokens"?: number,"cache_write_tokens"?: number,"cost_usd"?: number,"created_at"?: string,"id"?: string,"input_tokens"?: number,"job_id"?: string | null,"model"?: string,"output_tokens"?: number,"purpose"?: string,"updated_at"?: string,"user_id"?: string
                   }
                   Relationships: [
                     {

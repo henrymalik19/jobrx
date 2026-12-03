@@ -4,7 +4,7 @@ import { z } from "zod";
 import type { Db } from "@/server/db/types";
 import { costUsd, type TokenUsage } from "@/server/integrations/anthropic/pricing";
 import * as settings from "@/server/modules/settings/settings.service";
-import { insertUsage, spendRowsSince, spendSince } from "./usage.repository";
+import { insertUsage, spendRowsSince, spendSince, waitingBatchCost } from "./usage.repository";
 
 /** Settings key for the monthly LLM spend cap in dollars. */
 export const SPEND_CAP_KEY = "llm_monthly_cap_usd";
@@ -15,13 +15,17 @@ export function monthStart(now: Date): Date {
   return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
 }
 
-/** A user's spend this month and their cap, in dollars. */
+/**
+ * A user's spend this month and their cap, in dollars. Batch requests still waiting on their results count
+ * at their estimated cost, so what's been sent can't take the month past the cap once it's billed.
+ */
 export async function getMonthlySpend(db: Db, userId: string, now: Date): Promise<{ spent: number; cap: number }> {
-  const [spent, cap] = await Promise.all([
+  const [recorded, waiting, cap] = await Promise.all([
     spendSince(db, userId, monthStart(now)),
+    waitingBatchCost(db, userId),
     settings.getUserSetting(db, userId, SPEND_CAP_KEY).then((v) => z.number().positive().catch(DEFAULT_CAP_USD).parse(v)),
   ]);
-  return { spent, cap };
+  return { spent: recorded + waiting, cap };
 }
 
 /**
@@ -32,9 +36,9 @@ export async function getMonthlySpend(db: Db, userId: string, now: Date): Promis
 export async function recordUsage(
   db: Db,
   userId: string,
-  call: { purpose: string; model: string; usage: TokenUsage; jobId?: string | null },
+  call: { purpose: string; model: string; usage: TokenUsage; jobId?: string | null; batch?: boolean },
 ): Promise<number> {
-  const cost = costUsd(call.model, call.usage);
+  const cost = costUsd(call.model, call.usage, { batch: call.batch });
   await insertUsage(db, {
     user_id: userId,
     purpose: call.purpose,
@@ -45,6 +49,7 @@ export async function recordUsage(
     cache_write_tokens: call.usage.cache_creation_input_tokens ?? 0,
     cost_usd: cost,
     job_id: call.jobId ?? null,
+    batch: call.batch ?? false,
   });
   return cost;
 }

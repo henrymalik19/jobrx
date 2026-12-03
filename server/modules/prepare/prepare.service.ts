@@ -32,6 +32,7 @@ import { getApplicationResume, resumeOutdated, saveApplicationResume, tailorResu
 import { skipsTailoring, usesLinkedInResume } from "@/server/modules/apply/linkedin-resume";
 import type { PromptLesson } from "@/server/modules/matching/scoring-prompt";
 import { getMonthlySpend, recordUsage } from "@/server/modules/usage/usage.service";
+import { BatchPending, type Batcher } from "@/server/modules/usage/llm-batches";
 import { findAiRestriction, postingFlags, visibleText, type ApplicationFlag } from "./ai-rules";
 import {
   criteriaValue,
@@ -95,8 +96,13 @@ export type PrepareDeps = {
   userId: string;
   /** Cheap structured call (Haiku) for classifying questions. */
   call: StructuredCall;
-  /** Structured call for drafting open-ended answers (Sonnet). */
+  /** Structured call for drafting open-ended answers and tailoring resumes (Sonnet). */
   draftCall: StructuredCall;
+  /**
+   * When set, `draftCall` is its wrapped caller: drafting and tailoring go out as a Message Batch at the end
+   * of the run, and a job waiting on one is prepared on a later run, once its results are collected.
+   */
+  batcher?: Batcher;
   /** Fetches a posting's form; defaults to the public ATS endpoints. */
   fetchForm?: (ats: string, boardToken: string, externalId: string) => Promise<ApplicationForm | null>;
   now?: () => Date;
@@ -126,6 +132,11 @@ export type PrepareCounts = {
   rechecked?: number;
   /** Resumes made for applications that became ready, or made again because your profile changed. */
   resumes?: number;
+  /** Batched calls: results collected at the start of the run, and jobs or resumes waiting on a batch. */
+  batch_collected?: number;
+  batch_waiting?: number;
+  /** Requests sent in this run's batch. */
+  batch_submitted?: number;
 };
 
 /**
@@ -188,6 +199,8 @@ type RunContext = {
   answerLessons: { rule: string; scope: string; active: boolean }[];
   tailoringLessons: { rule: string; scope: string; active: boolean }[];
   spend: { cost: number };
+  /** Estimated cost of what this run queued for a batch: held against the cap, recorded once collected. */
+  reserved: number;
 };
 
 /** How a wording maps to its catalog question. */
@@ -273,7 +286,12 @@ function answerFromQuestion(row: Draft, q: FormQuestion, question: Question, ctx
   };
 }
 
-/** Calls a structured prompt, retrying once on missing or invalid output. Records usage. */
+/**
+ * Calls a structured prompt, retrying once on missing or invalid output. Records usage (a batched result's
+ * was recorded when it was collected).
+ *
+ * @throws {@link BatchPending} when a batching call queued it or is still waiting on its batch.
+ */
 async function callWithRetry<T>(
   deps: Pick<PrepareDeps, "db" | "userId">,
   call: StructuredCall,
@@ -283,8 +301,8 @@ async function callWithRetry<T>(
   spend: { cost: number },
 ): Promise<T | null> {
   for (let attempt = 1; attempt <= 2; attempt++) {
-    const res = await call<T>(request);
-    spend.cost += await recordUsage(deps.db, deps.userId, { purpose, model: res.model, usage: res.usage, jobId });
+    const res = await call<T>({ ...request, tag: { purpose, jobId } });
+    if (!res.batched) spend.cost += await recordUsage(deps.db, deps.userId, { purpose, model: res.model, usage: res.usage, jobId });
     if (res.output != null) return res.output;
   }
   return null;
@@ -546,6 +564,7 @@ async function loadRunContext(db: Db, userId: string, now: Date): Promise<RunCon
     answerLessons: answerLessons.map((l) => ({ rule: l.rule, scope: l.scope, active: l.active })),
     tailoringLessons: tailoringLessons.map((l) => ({ rule: l.rule, scope: l.scope, active: l.active })),
     spend: { cost: 0 },
+    reserved: 0,
   };
 }
 
@@ -566,6 +585,13 @@ export async function runPrepare(deps: PrepareDeps): Promise<{ runId: string; co
   const counts: PrepareCounts = { candidates: 0, queued: 0, needs_input: 0, manual: 0, failed: 0, deferred: 0, tailored: 0, untailored: 0, cost_usd: 0 };
 
   try {
+    // Results of batches earlier runs sent, first: their cost is in this month's spend below.
+    if (deps.batcher) {
+      const got = await deps.batcher.collect();
+      counts.batch_collected = got.succeeded + got.failed;
+      counts.cost_usd += got.cost_usd;
+      if (counts.batch_collected) log(`collected ${got.succeeded} batched result(s), ${got.failed} failed ($${got.cost_usd})`);
+    }
     const [ctx, budget, cap, today] = await Promise.all([
       loadRunContext(db, userId, now()),
       getMonthlySpend(db, userId, now()),
@@ -590,8 +616,10 @@ export async function runPrepare(deps: PrepareDeps): Promise<{ runId: string; co
     const linkedinOnFile = await usesLinkedInResume(db, userId);
 
     let made = 0;
+    let waiting = 0;
     for (const candidate of candidates) {
-      if (made >= room || budget.spent + ctx.spend.cost >= budget.cap) {
+      // A job waiting on a batch takes its place in today's cap: it's prepared on a later run.
+      if (made + waiting >= room || budget.spent + ctx.spend.cost + ctx.reserved >= budget.cap) {
         counts.deferred++;
         continue;
       }
@@ -601,6 +629,12 @@ export async function runPrepare(deps: PrepareDeps): Promise<{ runId: string; co
         candidate.job.description_md ??= await jobDescription(db, candidate.job.id);
         result = await prepareJob(deps, candidate, ctx);
       } catch (err) {
+        if (err instanceof BatchPending) {
+          // No application yet: the job stays a candidate until its drafts are in.
+          ctx.reserved += err.estimate;
+          waiting++;
+          continue;
+        }
         result = { status: "failed", flags: [], questions: [], error: err instanceof Error ? err.message : String(err) };
       }
       const applicationId = await insertApplication(
@@ -620,9 +654,10 @@ export async function runPrepare(deps: PrepareDeps): Promise<{ runId: string; co
       );
       made++;
       // The resume is made once you'd look at it: ready to review, or to apply yourself. One waiting on your
-      // answers gets it when they're in (ensureResume), from your profile as it is then.
+      // answers gets it when they're in (ensureResume), from your profile as it is then. When batching, every
+      // resume goes through ensureReadyResumes below, so a later run asks for exactly the same request.
       const onFile = linkedinOnFile && candidate.job.source === "linkedin";
-      if (result.posting && !onFile && (result.status === "queued" || result.status === "manual")) {
+      if (!deps.batcher && result.posting && !onFile && (result.status === "queued" || result.status === "manual")) {
         try {
           const resume = await tailorResume({
             db, userId, call: deps.draftCall, data: ctx.profile, lessons: ctx.tailoringLessons, posting: result.posting,
@@ -650,11 +685,19 @@ export async function runPrepare(deps: PrepareDeps): Promise<{ runId: string; co
       ctx.spend.cost += rechecked.cost_usd;
     }
     // Resumes missing or out of date on applications you act on next.
-    counts.resumes = await ensureReadyResumes(deps, ctx, budget, now, log).catch((err) => {
+    const resumes = await ensureReadyResumes(deps, ctx, budget, now, log).catch((err) => {
       log(`resumes failed: ${err instanceof Error ? err.message : String(err)}`);
-      return 0;
+      return { made: 0, waiting: 0 };
     });
-    counts.cost_usd = Math.round(ctx.spend.cost * 1e6) / 1e6;
+    counts.resumes = resumes.made;
+    if (deps.batcher) {
+      counts.batch_waiting = waiting + resumes.waiting;
+      const sent = await deps.batcher.submit();
+      counts.batch_submitted = sent.submitted;
+      if (sent.submitted) log(`sent ${sent.submitted} request(s) in a Claude batch (up to $${sent.estimate_usd})`);
+    }
+    // Batched calls are recorded when they're collected (in a later run's cost).
+    counts.cost_usd = Math.round((counts.cost_usd + ctx.spend.cost) * 1e6) / 1e6;
     // One notification for what's waiting on you, kept current (not one per run): when this run added any.
     if (counts.queued || counts.needs_input) {
       const waiting = await countByStatus(db, userId);
@@ -989,7 +1032,7 @@ export async function rebuildResume(deps: { db: Db; userId: string; call: Struct
  * Resumes for applications you act on next (ready to review, to apply yourself, approved and not being
  * filled) that have none yet or are out of date: approved first, a few per run, within the Claude budget.
  *
- * @returns How many were made.
+ * @returns How many were made, and how many are waiting on a batch.
  */
 async function ensureReadyResumes(
   deps: PrepareDeps,
@@ -997,7 +1040,7 @@ async function ensureReadyResumes(
   budget: { spent: number; cap: number },
   now: () => Date,
   log: (line: string) => void,
-): Promise<number> {
+): Promise<{ made: number; waiting: number }> {
   const { db, userId } = deps;
   const changed = await getUserSetting(db, userId, PROFILE_CHANGED_KEY);
   const order = (s: string) => RESUME_STATUSES.indexOf(s as AppStatus);
@@ -1005,8 +1048,9 @@ async function ensureReadyResumes(
     .filter((a) => !a.resume || resumeOutdated(a.resume, ctx.profile, typeof changed === "string" ? changed : null))
     .sort((a, b) => order(b.status) - order(a.status));
   let made = 0;
+  let waiting = 0;
   for (const a of due) {
-    if (made >= RESUMES_PER_RUN || budget.spent + ctx.spend.cost >= budget.cap) break;
+    if (made + waiting >= RESUMES_PER_RUN || budget.spent + ctx.spend.cost + ctx.reserved >= budget.cap) break;
     try {
       await ensureResume({ db, userId, call: deps.draftCall, now: now() }, a.id, {
         force: true,
@@ -1014,9 +1058,14 @@ async function ensureReadyResumes(
       });
       made++;
     } catch (err) {
+      if (err instanceof BatchPending) {
+        ctx.reserved += err.estimate;
+        waiting++;
+        continue;
+      }
       log(`${a.id}: resume: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
-  if (due.length) log(`made ${made} of ${due.length} missing or out-of-date resume(s)`);
-  return made;
+  if (due.length) log(`made ${made} of ${due.length} missing or out-of-date resume(s)${waiting ? `, ${waiting} waiting on a batch` : ""}`);
+  return { made, waiting };
 }
