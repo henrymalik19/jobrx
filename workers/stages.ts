@@ -9,10 +9,11 @@ import { runNotify } from "@/server/modules/notifications/notifications.service"
 import { runPrepare } from "@/server/modules/prepare/prepare.service";
 import { runTrackEmail } from "@/server/modules/tracking/tracking.service";
 import { listUsers, type User } from "@/server/modules/users/users.service";
-import { JOBRX_FROM } from "@/server/integrations/email/app-mail";
+import { appMailer, JOBRX_FROM } from "@/server/integrations/email/app-mail";
+import type { SendEmail } from "@/server/integrations/email/smtp";
 import { readInbox, type InboxConfig, type InboxMail } from "@/server/integrations/email/inbox";
 import { readForwarded } from "@/server/modules/inbound/inbound.service";
-import { egressSummary } from "@/shared/egress-meter";
+import { recordEgress, recordStatementTimeouts, watchSafely } from "@/server/modules/alerts/alerts.service";
 
 /** One stage: what it does for one user, and the variables it needs (any one of them). */
 type Stage = { name: string; needs?: string[]; run: (db: Db, userId: string, user: User) => Promise<{ counts: unknown }> };
@@ -82,12 +83,28 @@ export const notify: Stage = {
   },
 };
 
+/** How the owner's alerts go out: Resend with RESEND_API_KEY, Mailpit on the local stack, else not at all. */
+export function alertSender(env: Record<string, string | undefined> = process.env): { send?: SendEmail; from?: string } {
+  const mailer = env.SUPABASE_URL ? appMailer({ RESEND_API_KEY: env.RESEND_API_KEY, NOTIFY_FROM: env.NOTIFY_FROM, SUPABASE_URL: env.SUPABASE_URL }) : null;
+  return mailer ?? {};
+}
+
 /**
- * Runs stages in order, each for every user.
+ * Checks for problems and emails the owner what changed (never throws) when `watch` is set, then saves what this
+ * process downloaded from Supabase. Every worker ends with this.
+ */
+export async function finishWorker(db: Db, opts: { watch: boolean }): Promise<void> {
+  if (opts.watch) await watchSafely({ db, ...alertSender(), log });
+  await recordEgress(db, "worker");
+}
+
+/**
+ * Runs stages in order, each for every user, then {@link finishWorker}.
  *
  * @returns Whether every stage succeeded for every user.
  */
-export async function runStages(db: Db, stages: Stage[]): Promise<boolean> {
+export async function runStages(db: Db, stages: Stage[], opts: { watch?: boolean } = {}): Promise<boolean> {
+  recordStatementTimeouts(db);
   const users = await listUsers(db);
   let ok = true;
   for (const stage of stages) {
@@ -105,7 +122,6 @@ export async function runStages(db: Db, stages: Stage[]): Promise<boolean> {
       }
     }
   }
-  // What this run downloaded from Supabase, the biggest first.
-  for (const line of egressSummary()) console.log(line);
+  await finishWorker(db, { watch: opts.watch ?? false });
   return ok;
 }

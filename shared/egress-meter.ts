@@ -49,14 +49,24 @@ export function meteredFetch(where: string, log: (line: string) => void = consol
   };
 }
 
-/** The totals so far, the biggest first (`top` kinds), and starts counting again. */
-export function egressSummary(top = 10): string[] {
+/** The totals so far: bytes, requests and log lines (the biggest `top` kinds first); starts counting again. */
+export function egressReport(top = 10): { bytes: number; requests: number; lines: string[] } {
   const rows = [...tally.entries()].sort((a, b) => b[1].bytes - a[1].bytes);
-  const total = rows.reduce((sum, [, t]) => sum + t.bytes, 0);
+  const bytes = rows.reduce((sum, [, t]) => sum + t.bytes, 0);
+  const requests = rows.reduce((n, [, t]) => n + t.calls, 0);
   tally.clear();
-  if (!rows.length) return [];
-  return [
-    `[egress] ${kb(total)} in ${rows.reduce((n, [, t]) => n + t.calls, 0)} requests; the biggest:`,
-    ...rows.slice(0, top).map(([kind, t]) => `[egress]   ${kb(t.bytes)} (${t.calls}×) ${kind}`),
-  ];
+  if (!rows.length) return { bytes: 0, requests: 0, lines: [] };
+  return {
+    bytes,
+    requests,
+    lines: [
+      `[egress] ${kb(bytes)} in ${requests} requests; the biggest:`,
+      ...rows.slice(0, top).map(([kind, t]) => `[egress]   ${kb(t.bytes)} (${t.calls}×) ${kind}`),
+    ],
+  };
+}
+
+/** The totals so far as log lines, the biggest first (`top` kinds), and starts counting again. */
+export function egressSummary(top = 10): string[] {
+  return egressReport(top).lines;
 }

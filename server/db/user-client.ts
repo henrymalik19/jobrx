@@ -1,9 +1,11 @@
 import "server-only";
 import { cookies } from "next/headers";
-import { connection } from "next/server";
+import { after, connection } from "next/server";
 import { createServerClient } from "@supabase/ssr";
 import { meteredFetch } from "@/shared/egress-meter";
 import { serverEnv } from "@/shared/env";
+import { recordStatementTimeouts } from "@/server/modules/alerts/alerts.service";
+import { createServiceClient } from "./service-client";
 import type { Database } from "./database.types";
 import type { Db } from "./types";
 
@@ -17,6 +19,15 @@ export async function createUserClient(): Promise<Db> {
   // request, never in a prerender pass (Cache Components).
   await connection();
   const env = serverEnv();
+  // A read the statement timeout cancels is saved for the owner's alerts, after the response (Vercel's logs
+  // are kept about an hour). The service client writes it: the event table has no row rules for users.
+  recordStatementTimeouts(() => createServiceClient(env), (task) => {
+    try {
+      after(task);
+    } catch {
+      void task();
+    }
+  });
   const cookieStore = await cookies();
   return createServerClient<Database>(env.SUPABASE_URL, env.SUPABASE_ANON_KEY, {
     // Counts what it downloads (Supabase egress): a big answer is logged.

@@ -1,3 +1,13 @@
+/** Postgres' code for a query cancelled by the statement timeout (8 s for signed-in users on Supabase). */
+export const STATEMENT_TIMEOUT_CODE = "57014";
+
+let timeoutListener: ((operation: string) => void) | null = null;
+
+/** Tells `listener` the operation's name whenever a query fails on the statement timeout (one listener; the last set wins). */
+export function onStatementTimeout(listener: ((operation: string) => void) | null): void {
+  timeoutListener = listener;
+}
+
 /** A database call failed; the message names the operation and Postgres' reason. */
 export class RepositoryError extends Error {
   constructor(
@@ -7,6 +17,14 @@ export class RepositoryError extends Error {
     readonly code?: string,
   ) {
     super(`${operation}: ${message}`);
+    if (code === STATEMENT_TIMEOUT_CODE) {
+      console.error(`[timeout] ${operation}`);
+      try {
+        timeoutListener?.(operation);
+      } catch {
+        // Recording a timeout never hides the error itself.
+      }
+    }
   }
 
   /** True when the failure was a unique-constraint violation. */

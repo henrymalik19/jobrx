@@ -11,7 +11,8 @@ import { notify, runStages, trackEmail } from "./stages";
 
 async function main() {
   const db = createServiceClient(parseWorkerEnv(process.env));
-  if (!(await runStages(db, [trackEmail, notify]))) process.exitCode = 1;
+  // Ends with the owner's alert check (server/modules/alerts): this runs every 15 minutes.
+  if (!(await runStages(db, [trackEmail, notify], { watch: true }))) process.exitCode = 1;
 }
 
 main().catch((err) => {
