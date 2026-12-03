@@ -82,9 +82,10 @@ function rowFor(applicationId: string, q: QuestionToAsk, sortOrder: number) {
  * a prepared form's (an answer you saved for another form, or your profile, answers them), with Claude when given.
  *
  * @param db - The user's own client (as the runner signs in).
+ * @param catalog - A client that may add to the shared question catalog: the service role (members only read it).
  * @returns The application's status now.
  */
-export async function saveFormQuestions(db: Db, userId: string, applicationId: string, questions: QuestionToAsk[], call?: StructuredCall): Promise<string> {
+export async function saveFormQuestions(db: Db, catalog: Db, userId: string, applicationId: string, questions: QuestionToAsk[], call?: StructuredCall): Promise<string> {
   const app = unwrap(await db.from("applications").select("id, status, jobs!inner(source)").eq("id", applicationId).eq("user_id", userId).maybeSingle(), "read application");
   if (!app) throw new ValidationError("No such application.");
   if (app.status !== "approved") throw new ValidationError("Only an approved application takes questions from its form.");
@@ -101,7 +102,7 @@ export async function saveFormQuestions(db: Db, userId: string, applicationId: s
   const open = rows.some((r) => r.required && r.bucket === "needs_user");
   await transition(db, applicationId, open ? "needs_input" : "queued", "worker:form_questions", { questions: rows.length });
   // Open ones a saved answer or your profile can answer are answered; it moves to Ready to review when none are left.
-  if (open) await recheckOpenQuestions({ db, userId, call }, { applicationIds: [applicationId] }).catch(() => undefined);
+  if (open) await recheckOpenQuestions({ db, catalog, userId, call }, { applicationIds: [applicationId] }).catch(() => undefined);
   const now = unwrap(await db.from("applications").select("status").eq("id", applicationId).single(), "read status");
   return now.status;
 }

@@ -1,3 +1,7 @@
 ignoredBuiltDependencies:
   - sharp
   - unrs-resolver
+
+# Dev tools only (eslint): cross-spawn before 7.1 can run an injected command when it spawns a .bat on Windows.
+overrides:
+  cross-spawn@>=7.0.0 <7.1.0: ^7.1.2

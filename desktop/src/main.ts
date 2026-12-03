@@ -5,6 +5,7 @@ import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { createClient } from "@supabase/supabase-js";
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, net, Notification, shell, Tray, utilityProcess, type MenuItemConstructorOptions, type UtilityProcess } from "electron";
+import { CHECKSUMS_FILE, isOwnReleaseAsset, matchesChecksum, parseChecksums, type ReleaseAsset } from "../../shared/release-checksums";
 import { RESTART_EXIT } from "../../workers/apply-update";
 import { SIGNED_OUT_EXIT, TOO_MANY_EXIT, type AppMessage, type RunnerMessage, type WaitingForm } from "../../workers/runner-messages";
 
@@ -39,7 +40,7 @@ type Phase =
   | { kind: "signed_out" }
   | { kind: "stopped" }
   | { kind: "failed"; why: string };
-type Update = { version: string; url: string; file: string };
+type Update = { version: string; url: string; file: string; checksumsUrl: string };
 
 let tray: Tray | null = null;
 let runner: UtilityProcess | null = null;
@@ -309,23 +310,30 @@ function newer(a: string, b: string): boolean {
   return false;
 }
 
-/** This computer's installer in a release: the Mac's disk image for its chip, or the Windows setup. */
-function installerFor(assets: { name: string; browser_download_url: string }[]) {
+/**
+ * This computer's installer in a release (the Mac's disk image for its chip, or the Windows setup) and the
+ * release's checksums file, both downloaded from this repository's releases. Null without either: a release
+ * without checksums is never installed.
+ */
+function installerFor(assets: ReleaseAsset[]): { installer: ReleaseAsset; checksums: ReleaseAsset } | null {
+  const own = assets.filter(isOwnReleaseAsset);
   const wanted = process.platform === "darwin" ? (n: string) => n.endsWith(`-${process.arch}.dmg`) : (n: string) => n.endsWith(".exe");
-  return assets.find((a) => wanted(a.name)) ?? null;
+  const installer = own.find((a) => wanted(a.name));
+  const checksums = own.find((a) => a.name === CHECKSUMS_FILE);
+  return installer && checksums ? { installer, checksums } : null;
 }
 
 async function checkForUpdate(manual = false) {
   try {
     const res = await net.fetch(RELEASES, { headers: { accept: "application/vnd.github+json" } });
     if (!res.ok) throw new Error(`GitHub answered ${res.status}`);
-    const releases = (await res.json()) as { tag_name: string; draft: boolean; prerelease: boolean; assets: { name: string; browser_download_url: string }[] }[];
+    const releases = (await res.json()) as { tag_name: string; draft: boolean; prerelease: boolean; assets: ReleaseAsset[] }[];
     const latest = releases.find((r) => r.tag_name.startsWith(TAG_PREFIX) && !r.draft && !r.prerelease && installerFor(r.assets));
     const version = latest?.tag_name.slice(TAG_PREFIX.length);
-    const asset = latest && installerFor(latest.assets);
-    if (latest && version && asset && newer(version, app.getVersion())) {
+    const found = latest && installerFor(latest.assets);
+    if (latest && version && /^\d+\.\d+\.\d+$/.test(version) && found && newer(version, app.getVersion())) {
       const first = update?.version !== version;
-      update = { version, url: asset.browser_download_url, file: asset.name };
+      update = { version, url: found.installer.browser_download_url, file: found.installer.name, checksumsUrl: found.checksums.browser_download_url };
       refreshMenu();
       if (first && Notification.isSupported()) {
         const n = new Notification({ title: `Jobrx ${version} is available`, body: "Choose Install update in the Jobrx menu." });
@@ -363,10 +371,20 @@ async function installUpdate() {
   downloading = true;
   refreshMenu();
   try {
+    // The release's SHA-512 for this installer first: without it, nothing is downloaded or opened.
+    const sums = await net.fetch(u.checksumsUrl);
+    if (!sums.ok) throw new Error(`the checksums answered ${sums.status}`);
+    const expected = parseChecksums(await sums.text()).get(u.file);
+    if (!expected) throw new Error(`the release lists no checksum for ${u.file}`);
     const res = await net.fetch(u.url);
     if (!res.ok) throw new Error(`the download answered ${res.status}`);
+    const bytes = Buffer.from(await res.arrayBuffer());
+    if (!matchesChecksum(bytes, expected)) {
+      addLog(`update ${u.version}: ${u.file} doesn't match the release's SHA-512; not opened`);
+      throw new Error("The download doesn't match the release's checksum, so it wasn't opened. Try again later.");
+    }
     const file = path.join(app.getPath("downloads"), u.file);
-    await writeFile(file, Buffer.from(await res.arrayBuffer()));
+    await writeFile(file, bytes);
     await stopRunner("stop");
     const failed = await shell.openPath(file);
     if (failed) throw new Error(failed);

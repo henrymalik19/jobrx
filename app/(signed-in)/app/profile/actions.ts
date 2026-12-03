@@ -2,6 +2,7 @@
 
 import { refresh } from "next/cache";
 import { ownerContext } from "@/server/auth/require-owner";
+import { catalogClient as catalog } from "@/server/db/catalog-client";
 import { ValidationError } from "@/server/core/errors";
 import type { Db } from "@/server/db/types";
 import { createClaudeCaller } from "@/server/integrations/anthropic/claude";
@@ -45,7 +46,7 @@ async function run(ok: string, save: (db: Db, userId: string) => Promise<unknown
   }
   // Resumes made before now are out of date (the application page offers to rebuild them).
   await putUserSetting(db, owner.id, PROFILE_CHANGED_KEY, new Date().toISOString()).catch(() => undefined);
-  const { refreshed, answered } = await recheckOpenQuestions({ db, userId: owner.id }).catch(() => ({ refreshed: 0, answered: 0 }));
+  const { refreshed, answered } = await recheckOpenQuestions({ db, catalog: catalog(), userId: owner.id }).catch(() => ({ refreshed: 0, answered: 0 }));
   refresh();
   const updated = refreshed + answered;
   return { ok: updated ? `${ok} Updated ${updated} ${updated === 1 ? "answer" : "answers"} on your waiting applications.` : ok };
@@ -64,7 +65,7 @@ export async function saveAuthorizationAction(_prev: FormMessageState, formData:
 /** Adds a job, or saves an edited one (with `id`). */
 export async function saveEmploymentAction(_prev: FormMessageState, formData: FormData): Promise<FormMessageState> {
   const { id, ...rest } = values(formData);
-  return run(id ? "Saved." : "Added.", (db, userId) => saveEmployment(db, userId, rest, id || undefined));
+  return run(id ? "Saved." : "Added.", (db, userId) => saveEmployment(db, catalog(), userId, rest, id || undefined));
 }
 
 /** Adds an education entry. */
@@ -79,7 +80,7 @@ export async function addCertificationAction(_prev: FormMessageState, formData: 
 
 /** Adds skills (comma-separated). */
 export async function addSkillsAction(_prev: FormMessageState, formData: FormData): Promise<FormMessageState> {
-  return run("Added.", (db, userId) => addSkills(db, userId, formData.get("names")));
+  return run("Added.", (db, userId) => addSkills(db, catalog(), userId, formData.get("names")));
 }
 
 /** Saves a skill's years override and proficiency. */
@@ -111,7 +112,7 @@ export async function removeSkillAction(formData: FormData) {
 /** Merges skills (`merge_id`, repeatable) into `keep_id`. */
 export async function mergeSkillsAction(_prev: FormMessageState, formData: FormData): Promise<FormMessageState> {
   const merge = formData.getAll("merge_id").map(String).filter(Boolean);
-  return run("Merged.", (db, userId) => mergeSkills(db, userId, String(formData.get("keep_id")), merge));
+  return run("Merged.", (db, userId) => mergeSkills(db, catalog(), userId, String(formData.get("keep_id")), merge));
 }
 
 /** Cleanup suggestions, or a message. */

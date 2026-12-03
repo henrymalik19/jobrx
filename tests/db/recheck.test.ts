@@ -87,7 +87,7 @@ afterAll(async () => {
 
 describe("recheck open questions", () => {
   it("answers known wordings, turns a step into a question you can answer, and moves what's done to review", async () => {
-    const counts = await recheckOpenQuestions({ db, userId, call }, { applicationIds: Object.values(apps) });
+    const counts = await recheckOpenQuestions({ db, catalog: db, userId, call }, { applicationIds: Object.values(apps) });
     expect(counts).toMatchObject({ applications: 3, answered: 2, answerable: 1, movedToReview: 1, refreshed: 1 });
     // Only the unknown wording went to Claude, once.
     expect(asked).toHaveLength(1);
@@ -107,7 +107,7 @@ describe("recheck open questions", () => {
     const by = new Map(marked!.map((m) => [m.id, m]));
     expect(by.get(apps.both)).toMatchObject({ rules_version: RULES_VERSION, recheck_note: "1 answer filled, 1 step you can now answer here" });
     expect(by.get(apps.known)).toMatchObject({ rules_version: RULES_VERSION, recheck_note: "1 answer filled, moved to Ready to review" });
-    const again = await recheckOpenQuestions({ db, userId, call }, { applicationIds: Object.values(apps), onlyOutdated: true });
+    const again = await recheckOpenQuestions({ db, catalog: db, userId, call }, { applicationIds: Object.values(apps), onlyOutdated: true });
     expect(again.applications).toBe(0);
     expect(asked).toHaveLength(1);
   });
@@ -126,7 +126,7 @@ describe("recheck open questions", () => {
       model: "claude-haiku-5-5",
       usage: { input_tokens: 100, output_tokens: 20 },
     });
-    const counts = await recheckOpenQuestions({ db, userId, call: unsure }, { applicationIds: [apps.chrome] });
+    const counts = await recheckOpenQuestions({ db, catalog: db, userId, call: unsure }, { applicationIds: [apps.chrome] });
     expect(counts).toMatchObject({ applications: 1, answerable: 1 });
     const { data: row } = await db.from("application_questions").select("bucket").eq("application_id", apps.chrome).single();
     expect(row!.bucket).toBe("needs_user");
@@ -146,7 +146,7 @@ describe("recheck open questions", () => {
         { ...text, question: "Country of Residence", field_name: "q2", bucket: "needs_user", reason: "not answered then" },
       ], "manual");
       const before = asked.length;
-      const counts = await recheckOpenQuestions({ db, userId, call }, { applicationIds: [apps.countries] });
+      const counts = await recheckOpenQuestions({ db, catalog: db, userId, call }, { applicationIds: [apps.countries] });
       expect(counts.applications).toBe(1);
       expect(asked).toHaveLength(before); // both wordings are known
 

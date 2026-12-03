@@ -12,6 +12,10 @@ import { applicationHref, notify, type NotificationKind } from "@/server/modules
 import { getApplication, listApplications, listTransitions, transition, type AppStatus } from "@/server/modules/applications/applications.service";
 import { finishRun, startRun } from "@/server/modules/runs/runs.service";
 import { getMonthlySpend, recordUsage } from "@/server/modules/usage/usage.service";
+import { catalogText } from "@/server/modules/questions/questions.repository";
+
+/** The most other names one company keeps (they're shared, and every email is matched against them). */
+const MAX_OTHER_NAMES = 30;
 import {
   buildClassifyPrompt,
   classifyByRules,
@@ -413,7 +417,7 @@ export async function listApplicationEmails(db: Db, userId: string, applicationI
  *
  * @throws {@link ValidationError} when the email or the application isn't yours, or the kind doesn't move one.
  */
-export async function linkEmail(db: Db, userId: string, emailId: string, applicationId: string, kind?: EmailKind): Promise<AppStatus | null> {
+export async function linkEmail(db: Db, catalog: Db, userId: string, emailId: string, applicationId: string, kind?: EmailKind): Promise<AppStatus | null> {
   if (kind && !(kind in MOVES)) throw new ValidationError("Pick what the email says.");
   const email = unwrap(
     await db.from("emails").select("id, message_id, subject, snippet, classification, received_at, from_addr").eq("user_id", userId).eq("id", emailId).maybeSingle(),
@@ -440,7 +444,7 @@ export async function linkEmail(db: Db, userId: string, emailId: string, applica
       "keep confirmation email",
     );
   }
-  await rememberOtherNames(db, app.job.company_id, app.job.company_name, email.from_addr ?? "");
+  await rememberOtherNames(catalog, app.job.company_id, app.job.company_name, email.from_addr ?? "");
   return moveForEmail(db, app, said, { email_id: email.id, subject: (email.subject ?? "").slice(0, 200), linked_by: "user" }, await listTransitions(db));
 }
 
@@ -454,19 +458,22 @@ async function listOtherNames(db: Db, companyIds: (string | null)[]): Promise<Ma
 
 /**
  * An email you linked by hand came under a name the company isn't known by (Oneapp's mail as Onepay): its
- * sender's names are remembered for the company, so its next emails match on their own.
+ * sender's names are remembered for the company, so its next emails match on their own. Companies are shared, so
+ * the names are plain text of a sensible length, and a company keeps at most {@link MAX_OTHER_NAMES}.
+ *
+ * @param catalog - A client that may change the shared companies: the service role (members only read them).
  */
-async function rememberOtherNames(db: Db, companyId: string | null, company: string, from: string): Promise<void> {
+async function rememberOtherNames(catalog: Db, companyId: string | null, company: string, from: string): Promise<void> {
   if (!companyId) return;
-  const known = unwrap(await db.from("companies").select("other_names").eq("id", companyId).single(), "read company names").other_names;
+  const known = unwrap(await catalog.from("companies").select("other_names").eq("id", companyId).single(), "read company names").other_names;
   const keys = new Set([company, ...known].map(companyKey));
-  const fresh = senderNames(from).filter((n) => {
+  const fresh = senderNames(from).map((n) => catalogText(n, 100)).filter((n) => {
     const key = companyKey(n);
     // A name that contains the company's ("Vanta Recruiting" for Vanta) adds nothing.
     return key && ![...keys].some((k) => k && (key === k || ` ${key} `.includes(` ${k} `)));
   });
-  if (fresh.length === 0) return;
-  check(await db.from("companies").update({ other_names: [...known, ...fresh] }).eq("id", companyId), "remember company names");
+  if (fresh.length === 0 || known.length >= MAX_OTHER_NAMES) return;
+  check(await catalog.from("companies").update({ other_names: [...known, ...fresh].slice(0, MAX_OTHER_NAMES) }).eq("id", companyId), "remember company names");
 }
 
 /** Marks an unmatched email as not about any application, so it leaves the list. */

@@ -94,7 +94,7 @@ describe("LinkedIn jobs", () => {
     };
     const conflict = { key: "q:years of python", label: "Years of Python", kind: "text" as const, options: [], required: true, conflict: { form: "3", yours: "8" } };
     const id = await add(ids[1]);
-    const status = await saveFormQuestions(db, userId, id, [
+    const status = await saveFormQuestions(db, db, userId, id, [
       { key: "q:do you hold a clearance?", label: "Do you hold a clearance?", kind: "select", options: ["Yes", "No"], required: true },
       conflict,
       { key: "q:years of go", label: "Years of Go", kind: "text", options: [], required: true, answer: ["5"] },
@@ -109,9 +109,9 @@ describe("LinkedIn jobs", () => {
 
     // Only an answer to double-check: Ready to review.
     const other = await add(ids[0]);
-    expect(await saveFormQuestions(db, userId, other, [conflict])).toBe("queued");
+    expect(await saveFormQuestions(db, db, userId, other, [conflict])).toBe("queued");
     // Not approved any more: refused.
-    await expect(saveFormQuestions(db, userId, other, [conflict])).rejects.toThrow(/approved/);
+    await expect(saveFormQuestions(db, db, userId, other, [conflict])).rejects.toThrow(/approved/);
     await db.from("applications").delete().in("id", [id, other]);
   });
 
@@ -131,8 +131,8 @@ describe("LinkedIn jobs", () => {
 
     // Only your question: answered, it's approved again.
     const plain = await add(ids[1]);
-    expect(await saveFormQuestions(db, userId, plain, [clearance])).toBe("needs_input");
-    const done = await answerQuestions(db, userId, { applicationId: plain, answers: [{ questionId: await question(plain), answer: "No" }] });
+    expect(await saveFormQuestions(db, db, userId, plain, [clearance])).toBe("needs_input");
+    const done = await answerQuestions(db, db, userId, { applicationId: plain, answers: [{ questionId: await question(plain), answer: "No" }] });
     expect(done).toMatchObject({ movedToReview: true, reapproved: true });
     expect(await status(plain)).toBe("approved");
 
@@ -140,8 +140,8 @@ describe("LinkedIn jobs", () => {
     // answer above is remembered and would answer it.)
     const relocate = { key: `q:willing to relocate ${tag}?`, label: `Willing to relocate ${tag}?`, kind: "select" as const, options: ["Yes", "No"], required: true };
     const checked = await add(ids[0]);
-    expect(await saveFormQuestions(db, userId, checked, [relocate, { key: "q:years of go", label: "Years of Go", kind: "text", options: [], required: true, answer: ["5"] }])).toBe("needs_input");
-    const more = await answerQuestions(db, userId, { applicationId: checked, answers: [{ questionId: await question(checked, relocate.key), answer: "No" }] });
+    expect(await saveFormQuestions(db, db, userId, checked, [relocate, { key: "q:years of go", label: "Years of Go", kind: "text", options: [], required: true, answer: ["5"] }])).toBe("needs_input");
+    const more = await answerQuestions(db, db, userId, { applicationId: checked, answers: [{ questionId: await question(checked, relocate.key), answer: "No" }] });
     expect(more).toMatchObject({ movedToReview: true, reapproved: false });
     expect(await status(checked)).toBe("queued");
     await db.from("applications").delete().in("id", [plain, checked]);

@@ -246,6 +246,9 @@ async function main() {
   const postingClosed: NonNullable<ApplyDeps["postingClosed"]> = async (applicationId) => {
     await askApp<{ closed: boolean }>("/api/runner/posting-closed", { applicationId });
   };
+  const saveApplyLimit: NonNullable<ApplyDeps["saveApplyLimit"]> = async (applicationId, said) => {
+    await askApp<{ rule: unknown }>("/api/runner/apply-limit", { applicationId, said: said.slice(0, 1000) });
+  };
   const uploadRun = (dir: string, app: { id: string; job: { title: string; company_name: string } }, startedAt: Date, outcome: string) =>
     uploadRunWith(db, { userId, userName: name }, dir, app, startedAt, outcome);
   // What an earlier run (or a crash) left mid-way goes to Runner stuck: not what another running runner has open,
@@ -677,7 +680,7 @@ async function main() {
       let outcome = "error";
       let closeTab = false;
       try {
-        const result = await applyOne({ db, userId, driver: recorded, extraSteps: greenhouse ? greenhouseExtras(home, school, role) : [], readEmailCode: inbox?.waitForCode, mapFields, alternatives, askInApp, postingClosed, saveResume, fullName: name, email, log: both, filled, fillTurn, requested, fillsRequested, reportLeft }, app);
+        const result = await applyOne({ db, userId, driver: recorded, extraSteps: greenhouse ? greenhouseExtras(home, school, role) : [], readEmailCode: inbox?.waitForCode, mapFields, alternatives, askInApp, postingClosed, saveApplyLimit, saveResume, fullName: name, email, log: both, filled, fillTurn, requested, fillsRequested, reportLeft }, app);
         outcome =
           result.result === "submitted" ? "submitted"
           : result.result === "needs_answers" ? `questions for you: ${result.questions}`

@@ -7,6 +7,7 @@ import { Badge } from "@/components/ui/badge";
 import { buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { ownerContext } from "@/server/auth/require-owner";
+import { catalogClient } from "@/server/db/catalog-client";
 import {
   blockingQuestions,
   getApplication,
@@ -388,7 +389,7 @@ async function ApplicationDetail({ params, searchParams }: { params: Params; sea
   if (!app) notFound();
   // Prepared under older answering rules: its open questions are sorted again now (once), before you read them.
   if (app.rules_version < RULES_VERSION && ["needs_input", "queued", "manual", "approved"].includes(app.status) && !app.apply_step) {
-    await recheckOpenQuestions({ db, userId: owner.id, call: createClaudeCaller() }, { applicationIds: [app.id], onlyOutdated: true }).catch(() => null);
+    await recheckOpenQuestions({ db, catalog: catalogClient(), userId: owner.id, call: createClaudeCaller() }, { applicationIds: [app.id], onlyOutdated: true }).catch(() => null);
     app = (await getApplication(db, owner.id, id, { fresh: true })) ?? app;
   }
   const [match, resume, runs, emails, skip, limit] = await Promise.all([

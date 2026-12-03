@@ -1,5 +1,5 @@
 import type { Db, Insert, Row, Update } from "@/server/db/types";
-import { check, unwrap } from "@/server/core/errors";
+import { check, unwrap, ValidationError } from "@/server/core/errors";
 import { normalize } from "@/shared/text";
 import type { Employment, ProfileData, UserSkill } from "./profile-data";
 
@@ -95,30 +95,68 @@ export async function updateResponsibility(db: Db, id: string, text: string): Pr
   check(await db.from("employment_responsibilities").update({ text }).eq("id", id), "update responsibility");
 }
 
+/** The longest skill name the catalog takes, and the most added at once. */
+export const MAX_SKILL_NAME = 80;
+export const MAX_SKILLS_AT_ONCE = 100;
+
+/**
+ * A skill name as the shared catalog keeps it: one line of plain text (no markup or control characters),
+ * spaces collapsed; "" when nothing is left or it's too long to be a skill.
+ */
+export function cleanSkillName(name: string): string {
+  const clean = name
+    .replace(/<[^>]*>/g, " ")
+    .replace(/[<>\p{Cc}\p{Cf}]/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  return clean.length > MAX_SKILL_NAME ? "" : clean;
+}
+
 /**
  * Finds or creates catalog skills by name (case- and punctuation-insensitive)
- * and returns their ids by normalized name.
+ * and returns their ids by normalized name. Names are cleaned first ({@link cleanSkillName}); at most
+ * {@link MAX_SKILLS_AT_ONCE} at a time.
+ *
+ * @param catalog - A client that may add to the shared catalog: the service role (members only read it).
  */
-export async function ensureSkills(db: Db, names: string[]): Promise<Map<string, string>> {
-  const unique = new Map(names.map((n) => [normalize(n), n.trim()] as const).filter(([k]) => k));
+export async function ensureSkills(catalog: Db, names: string[]): Promise<Map<string, string>> {
+  const unique = new Map(
+    names
+      .map(cleanSkillName)
+      .map((n) => [normalize(n), n] as const)
+      .filter(([k, n]) => k && n),
+  );
   if (unique.size === 0) return new Map();
+  if (unique.size > MAX_SKILLS_AT_ONCE) throw new Error(`too many skills at once (${unique.size})`);
   const rows = [...unique].map(([normalized, name]) => ({ name, normalized }));
-  check(await db.from("skills").upsert(rows, { onConflict: "normalized", ignoreDuplicates: true }), "add skills");
-  const found = unwrap(await db.from("skills").select("id, normalized").in("normalized", [...unique.keys()]), "read skills");
+  check(await catalog.from("skills").upsert(rows, { onConflict: "normalized", ignoreDuplicates: true }), "add skills");
+  const found = unwrap(await catalog.from("skills").select("id, normalized").in("normalized", [...unique.keys()]), "read skills");
   return new Map(found.map((s) => [s.normalized, s.id]));
 }
 
 /**
  * The catalog skill a name refers to: an alias ("k8s" → Kubernetes) first,
  * then the skill's own name; a name never seen before is added to the catalog.
+ *
+ * @param catalog - A client that may add to the shared catalog: the service role.
  */
-export async function resolveSkillId(db: Db, name: string): Promise<string | null> {
-  const key = normalize(name);
+export async function resolveSkillId(catalog: Db, name: string): Promise<string | null> {
+  const key = normalize(cleanSkillName(name));
   if (!key) return null;
-  const alias = await db.from("skill_aliases").select("skill_id").eq("alias", key).maybeSingle();
+  const alias = await catalog.from("skill_aliases").select("skill_id").eq("alias", key).maybeSingle();
   if (alias.error) unwrap(alias, "resolve skill alias");
   if (alias.data) return alias.data.skill_id;
-  return (await ensureSkills(db, [name])).get(key) ?? null;
+  return (await ensureSkills(catalog, [name])).get(key) ?? null;
+}
+
+/** The skills a user has: on their skill list or on one of their jobs. */
+async function userSkillIds(db: Db, userId: string): Promise<Set<string>> {
+  const [listed, jobs] = await Promise.all([
+    db.from("profile_skills").select("skill_id").eq("user_id", userId),
+    db.from("employments").select("employment_skills(skill_id)").eq("user_id", userId),
+  ]);
+  const onJobs = (unwrap(jobs, "read job skills") as unknown as { employment_skills: { skill_id: string }[] }[]).flatMap((j) => j.employment_skills);
+  return new Set([...unwrap(listed, "read skill list"), ...onJobs].map((r) => r.skill_id));
 }
 
 /** Replaces the skills used at a job. */
@@ -173,11 +211,20 @@ export async function detachSkillFromJobs(db: Db, userId: string, skillId: strin
  * user's jobs and skill list point at the kept skill, and the kept row inherits
  * a years override or proficiency it didn't have. The merged catalog row stays
  * (other users may use it) but every future lookup of its name finds the kept one.
+ *
+ * Both skills must be ones the user has (on their list or a job): the aliases change for everyone, so nobody
+ * merges skills that aren't theirs.
+ *
+ * @param db - The user's own client.
+ * @param catalog - A client that may change the shared aliases: the service role (members only read them).
+ * @throws {@link ValidationError} when either skill isn't one the user has.
  */
-export async function mergeUserSkill(db: Db, userId: string, keepId: string, mergeId: string): Promise<void> {
-  const merged = unwrap(await db.from("skills").select("normalized").eq("id", mergeId).single(), "read merged skill");
-  check(await db.from("skill_aliases").update({ skill_id: keepId }).eq("skill_id", mergeId), "repoint aliases");
-  check(await db.from("skill_aliases").upsert({ alias: merged.normalized, skill_id: keepId }, { onConflict: "alias" }), "add alias");
+export async function mergeUserSkill(db: Db, catalog: Db, userId: string, keepId: string, mergeId: string): Promise<void> {
+  const mine = await userSkillIds(db, userId);
+  if (keepId === mergeId || !mine.has(keepId) || !mine.has(mergeId)) throw new ValidationError("Pick two of your own skills to merge.");
+  const merged = unwrap(await catalog.from("skills").select("normalized").eq("id", mergeId).single(), "read merged skill");
+  check(await catalog.from("skill_aliases").update({ skill_id: keepId }).eq("skill_id", mergeId), "repoint aliases");
+  check(await catalog.from("skill_aliases").upsert({ alias: merged.normalized, skill_id: keepId }, { onConflict: "alias" }), "add alias");
 
   const jobs = unwrap(await db.from("employments").select("id").eq("user_id", userId), "read jobs").map((j) => j.id);
   if (jobs.length) {

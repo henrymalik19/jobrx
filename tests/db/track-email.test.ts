@@ -186,8 +186,8 @@ describe("track_email", () => {
     const tracked = [{ id: apps.odd, status: "submitted", company: `Oddco ${tag}`, title: "Platform Engineer", submittedAt: null }];
     expect((await listUnsortedEmails(db, userId, tracked)).map((e) => e.id)).toContain(row!.id);
 
-    await expect(linkEmail(db, userId, row!.id, apps.odd)).rejects.toThrow(/what the email says/);
-    expect(await linkEmail(db, userId, row!.id, apps.odd, "rejection")).toBe("rejected");
+    await expect(linkEmail(db, db, userId, row!.id, apps.odd)).rejects.toThrow(/what the email says/);
+    expect(await linkEmail(db, db, userId, row!.id, apps.odd, "rejection")).toBe("rejected");
     expect((await listUnsortedEmails(db, userId, tracked)).map((e) => e.id)).not.toContain(row!.id);
     expect((await listApplicationEmails(db, userId, apps.odd)).map((e) => [e.id, e.kind])).toEqual([[row!.id, "rejection"]]);
 

@@ -2,6 +2,7 @@
 
 import { refresh } from "next/cache";
 import { ownerContext } from "@/server/auth/require-owner";
+import { catalogClient } from "@/server/db/catalog-client";
 import { ValidationError } from "@/server/core/errors";
 import { createClaudeCaller, DRAFTING_MODEL } from "@/server/integrations/anthropic/claude";
 import { approveApplication, IllegalTransitionError, skipApplication } from "@/server/modules/applications/applications.service";
@@ -13,7 +14,7 @@ import { dismissEmail, linkEmail } from "@/server/modules/tracking/tracking.serv
 export async function linkEmailAction(emailId: string, applicationId: string, kind?: EmailKind): Promise<string | null> {
   const { db, owner } = await ownerContext();
   try {
-    await linkEmail(db, owner.id, emailId, applicationId, kind);
+    await linkEmail(db, catalogClient(), owner.id, emailId, applicationId, kind);
   } catch (err) {
     if (err instanceof ValidationError) return err.message;
     if (err instanceof IllegalTransitionError) return "Linked, but that application can't move that way from its current status.";
@@ -37,7 +38,7 @@ export async function quickApproveAction(applicationId: string): Promise<string 
   try {
     // As on its page: the resume is made first when it's missing or out of date.
     await ensureResume({ db, userId: owner.id, call: createClaudeCaller(DRAFTING_MODEL) }, applicationId).catch(() => null);
-    await approveApplication(db, owner.id, applicationId);
+    await approveApplication(db, catalogClient(), owner.id, applicationId);
   } catch (err) {
     if (err instanceof ValidationError) return err.message;
     if (err instanceof IllegalTransitionError) return "It can't be approved from where it is now.";

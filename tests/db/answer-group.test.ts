@@ -61,7 +61,7 @@ afterAll(async () => {
 
 describe("one Save for a group of answers", () => {
   it("saves what changed, marks the checked one, leaves the rest, and moves the application to review", async () => {
-    const result = await answerQuestions(db, userId, {
+    const result = await answerQuestions(db, db, userId, {
       applicationId: appId,
       answers: [
         { questionId: rows.clearance, answer: "0" },
@@ -95,11 +95,11 @@ describe("one Save for a group of answers", () => {
       .select("id, field_name");
     const id = Object.fromEntries(data!.map((r) => [r.field_name, r.id]));
 
-    const result = await answerQuestions(db, userId, { applicationId: appId, answers: [{ questionId: id.followup, answer: "  " }, { questionId: rows.blank, answer: "" }] });
+    const result = await answerQuestions(db, db, userId, { applicationId: appId, answers: [{ questionId: id.followup, answer: "  " }, { questionId: rows.blank, answer: "" }] });
     expect(result.note).toBe("Cleared 1 answer; it's sent empty.");
     const { data: row } = await db.from("application_questions").select("answer, bucket, answer_source, needs_check").eq("id", id.followup).single();
     expect(row).toMatchObject({ answer: null, bucket: "auto", answer_source: "user", needs_check: false });
 
-    await expect(answerQuestions(db, userId, { applicationId: appId, answers: [{ questionId: id.mustsay, answer: "" }] })).rejects.toThrow(/required/);
+    await expect(answerQuestions(db, db, userId, { applicationId: appId, answers: [{ questionId: id.mustsay, answer: "" }] })).rejects.toThrow(/required/);
   });
 });

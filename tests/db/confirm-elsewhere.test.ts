@@ -81,7 +81,7 @@ describe("checking an answer once", () => {
     const sent = await flag("sent", sponsor, "sponsor");
     const unrelated = await flag("other", located, "located");
 
-    const result = await answerQuestions(db, userId, { applicationId: apps.here, answers: [{ questionId: here, answer: "No" }], confirmUnchanged: true });
+    const result = await answerQuestions(db, db, userId, { applicationId: apps.here, answers: [{ questionId: here, answer: "No" }], confirmUnchanged: true });
     expect(result.note).toBe("Marked 1 as checked. Also checked on 2 other applications.");
 
     expect(await needsCheck(here)).toBe(false);
@@ -98,7 +98,7 @@ describe("checking an answer once", () => {
   it("does the same when an application is approved", async () => {
     await flag("here", located, "located", { field_name: "located_here2" });
     const waiting = await flag("waiting", located, "located");
-    await approveApplication(db, userId, apps.here);
+    await approveApplication(db, db, userId, apps.here);
     expect(await needsCheck(waiting)).toBe(false);
   });
 });

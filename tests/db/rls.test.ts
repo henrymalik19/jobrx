@@ -185,6 +185,19 @@ describe("member", () => {
     await service.from("lessons").delete().eq("user_id", userIds[2]);
   });
 
+  it("cannot change the shared catalogs, which the owner still can", async () => {
+    const { data: company } = await service.from("companies").insert({ name: `Catalogco ${randomUUID()}`, ats: "other" }).select("id, name").single();
+    try {
+      await member.from("companies").update({ name: "Hacked" }).eq("id", company!.id);
+      expect((await service.from("companies").select("name").eq("id", company!.id).single()).data!.name).toBe(company!.name);
+      const { error } = await owner.from("companies").update({ active: false }).eq("id", company!.id);
+      expect(error).toBeNull();
+      expect((await service.from("companies").select("active").eq("id", company!.id).single()).data!.active).toBe(false);
+    } finally {
+      await service.from("companies").delete().eq("id", company!.id);
+    }
+  });
+
   it("cannot change shared jobs", async () => {
     const app = await insertApplication(owner);
     await member.from("jobs").update({ title: "Hacked" }).eq("id", app.job_id);

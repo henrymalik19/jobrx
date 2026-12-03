@@ -28,21 +28,57 @@ export async function listAnswers(db: Db, userId: string): Promise<Map<string, J
   return new Map(rows.map((a) => [a.question_id, a.value]));
 }
 
-/** Adds a catalog question answered from the answers table, or returns the existing one with the same key. */
-export async function ensureQuestion(
-  db: Db,
-  question: Pick<Insert<"questions">, "key" | "label" | "category" | "answer_type">,
-): Promise<Question> {
-  check(
-    await db.from("questions").upsert({ ...question, answer_source: "answer" }, { onConflict: "key", ignoreDuplicates: true }),
-    "add question",
-  );
-  return unwrap(await db.from("questions").select("*").eq("key", question.key).single(), "read question");
+/** The longest question key, label and wording the shared catalog keeps. */
+const MAX_KEY = 80;
+const MAX_LABEL = 500;
+const MAX_WORDING = 1000;
+/** The catalog's question categories (see the `questions.category` check). */
+const CATEGORIES = new Set(["contact", "authorization", "compensation", "logistics", "skills", "links", "eeo", "other"]);
+
+/** Plain one-line text for the shared catalog: no markup or control characters, spaces collapsed, cut to `max`. */
+export function catalogText(text: string, max: number): string {
+  return text
+    .replace(/<[^>]*>/g, " ")
+    .replace(/[<>\p{Cc}\p{Cf}]/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, max);
 }
 
-/** Records a wording → question mapping; an existing mapping is left alone. */
-export async function insertAlias(db: Db, alias: Insert<"question_aliases">): Promise<void> {
-  check(await db.from("question_aliases").upsert(alias, { onConflict: "normalized_text", ignoreDuplicates: true }), "add question alias");
+/** A question key as the catalog keeps it: a-z, 0-9 and _, at most {@link MAX_KEY} characters. */
+export function catalogKey(key: string): string {
+  return key.toLowerCase().replace(/[^a-z0-9_]+/g, "_").replace(/^_+|_+$/g, "").slice(0, MAX_KEY);
+}
+
+/**
+ * Adds a catalog question answered from the answers table, or returns the existing one with the same key. The
+ * shared catalog takes only checked input: a plain key, a plain-text label, a known category (else "other").
+ *
+ * @param catalog - A client that may add to the shared catalog: the service role (members only read it).
+ */
+export async function ensureQuestion(
+  catalog: Db,
+  question: Pick<Insert<"questions">, "key" | "label" | "category" | "answer_type">,
+): Promise<Question> {
+  const key = catalogKey(question.key);
+  if (!key) throw new Error("a question needs a key");
+  const label = catalogText(question.label, MAX_LABEL) || key;
+  const category = question.category && CATEGORIES.has(question.category) ? question.category : "other";
+  check(
+    await catalog.from("questions").upsert({ ...question, key, label, category, answer_source: "answer" }, { onConflict: "key", ignoreDuplicates: true }),
+    "add question",
+  );
+  return unwrap(await catalog.from("questions").select("*").eq("key", key).single(), "read question");
+}
+
+/**
+ * Records a wording → question mapping; an existing mapping is left alone. An empty or overlong wording isn't kept.
+ *
+ * @param catalog - A client that may add to the shared catalog: the service role.
+ */
+export async function insertAlias(catalog: Db, alias: Insert<"question_aliases">): Promise<void> {
+  if (!alias.normalized_text || alias.normalized_text.length > MAX_WORDING) return;
+  check(await catalog.from("question_aliases").upsert(alias, { onConflict: "normalized_text", ignoreDuplicates: true }), "add question alias");
 }
 
 /** Saves a user's answer to a catalog question. */
@@ -50,7 +86,14 @@ export async function saveAnswer(db: Db, userId: string, questionId: string, val
   check(await db.from("question_answers").upsert({ user_id: userId, question_id: questionId, value }), "save answer");
 }
 
-/** Marks a wording's mapping as confirmed by a user (answers from it stop showing "please check"). */
-export async function confirmAlias(db: Db, normalizedText: string): Promise<void> {
-  check(await db.from("question_aliases").update({ confirmed: true }).eq("normalized_text", normalizedText), "confirm question alias");
+/**
+ * Marks a wording's mapping as confirmed by a user (answers from it stop showing "please check").
+ *
+ * @param catalog - A client that may change the shared catalog: the service role.
+ */
+export async function confirmAlias(catalog: Db, normalizedText: string, questionId: string): Promise<void> {
+  check(
+    await catalog.from("question_aliases").update({ confirmed: true }).eq("normalized_text", normalizedText).eq("question_id", questionId),
+    "confirm question alias",
+  );
 }
