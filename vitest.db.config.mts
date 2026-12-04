@@ -6,7 +6,13 @@ import { keepNames } from "./tests/keep-names.mts";
 export default defineConfig({
   // Compiled as the workers run it (tsx), so code that breaks only there breaks here too.
   plugins: [keepNames()],
-  resolve: { alias: { "@": fileURLToPath(new URL(".", import.meta.url)) } },
+  resolve: {
+    alias: {
+      "@": fileURLToPath(new URL(".", import.meta.url)),
+      // Route handlers are called directly here, outside Next's server build, where `server-only` is empty.
+      "server-only": fileURLToPath(new URL("./node_modules/server-only/empty.js", import.meta.url)),
+    },
+  },
   test: {
     include: ["tests/db/**/*.test.ts"],
     environment: "node",

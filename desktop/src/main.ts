@@ -5,9 +5,10 @@ import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { createClient } from "@supabase/supabase-js";
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, net, Notification, shell, Tray, utilityProcess, type MenuItemConstructorOptions, type UtilityProcess } from "electron";
-import { CHECKSUMS_FILE, isOwnReleaseAsset, matchesChecksum, parseChecksums, type ReleaseAsset } from "../../shared/release-checksums";
-import { RESTART_EXIT } from "../../workers/apply-update";
-import { SIGNED_OUT_EXIT, TOO_MANY_EXIT, type AppMessage, type RunnerMessage, type WaitingForm } from "../../workers/runner-messages";
+import { matchesChecksum, parseChecksums } from "../../shared/release-checksums";
+import type { AppMessage, RunnerMessage, WaitingForm } from "../../workers/runner-messages";
+import { exitPlan, tooManyRestarts, type StopReason } from "./runner-exit";
+import { availableUpdate, type Release, type Update } from "./updates";
 
 declare const __BUILD_SHA__: string;
 declare const __BUILD_MESSAGE__: string;
@@ -16,11 +17,8 @@ declare const __BUILD_MESSAGE__: string;
 const APP_URL = process.env.JOBRX_APP_URL ?? "https://jobrx.ai";
 /** Where new versions are published (GitHub Releases tagged desktop-v1.2.3). */
 const RELEASES = "https://api.github.com/repos/henrymalik19/jobrx/releases?per_page=20";
-const TAG_PREFIX = "desktop-v";
 /** How often it looks for a newer version (each push that changes the runner releases one). */
 const UPDATE_CHECK_MS = 60 * 60_000;
-/** More runner restarts than this in 10 minutes means something is wrong: it stops and says so. */
-const MAX_RESTARTS = 3;
 /** How much of the runner's log the Log window keeps. */
 const LOG_LINES = 1000;
 
@@ -40,7 +38,6 @@ type Phase =
   | { kind: "signed_out" }
   | { kind: "stopped" }
   | { kind: "failed"; why: string };
-type Update = { version: string; url: string; file: string; checksumsUrl: string };
 
 let tray: Tray | null = null;
 let runner: UtilityProcess | null = null;
@@ -51,7 +48,7 @@ let update: Update | null = null;
 let downloading = false;
 let quitting = false;
 /** Set when the runner is stopped on purpose (Stop, Sign out, an update), so its exit isn't a failure. */
-let stopReason: "stop" | "sign_out" | "linkedin" | null = null;
+let stopReason: StopReason = null;
 const restarts: number[] = [];
 /** Whether its stopping has been notified (once, until it runs again). */
 let failureSaid = false;
@@ -214,19 +211,20 @@ async function onExit(code: number) {
   runner = null;
   const why = stopReason;
   stopReason = null;
-  if (quitting) return app.quit();
-  if (code === SIGNED_OUT_EXIT || why === "sign_out") {
+  const plan = exitPlan(code, why, quitting);
+  if (plan === "quit") return app.quit();
+  if (plan === "sign_in") {
     phase = { kind: "signed_out" };
     refreshMenu();
     return showSignIn();
   }
-  if (why === "stop") {
+  if (plan === "stopped") {
     phase = { kind: "stopped" };
     return refreshMenu();
   }
-  if (code === RESTART_EXIT || why === "linkedin") return void startRunner();
+  if (plan === "start_now") return void startRunner();
   // The most runners are running on the account already: it said which (a notification); tried again in 5 minutes.
-  if (code === TOO_MANY_EXIT) {
+  if (plan === "too_many") {
     phase = { kind: "failed", why: "Too many runners: quit one on another computer" };
     refreshMenu();
     setTimeout(() => phase.kind === "failed" && void startRunner(), 5 * 60_000);
@@ -236,7 +234,7 @@ async function onExit(code: number) {
   const now = Date.now();
   restarts.push(now);
   const lastLine = logLines.at(-1) ?? `exited with ${code}`;
-  if (restarts.filter((t) => t > now - 10 * 60_000).length > MAX_RESTARTS) {
+  if (tooManyRestarts(restarts, now)) {
     // Said once; then tried every 5 minutes (it may be offline), or now from Start.
     if (!failureSaid && Notification.isSupported()) new Notification({ title: "The Jobrx runner stopped", body: lastLine }).show();
     failureSaid = true;
@@ -300,43 +298,17 @@ async function signOut() {
 
 // ---- Updates ----------------------------------------------------------------------------------------------
 
-/** Whether version a is newer than b (1.2.10 > 1.2.9). */
-function newer(a: string, b: string): boolean {
-  const pa = a.split(".").map(Number);
-  const pb = b.split(".").map(Number);
-  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
-    if ((pa[i] ?? 0) !== (pb[i] ?? 0)) return (pa[i] ?? 0) > (pb[i] ?? 0);
-  }
-  return false;
-}
-
-/**
- * This computer's installer in a release (the Mac's disk image for its chip, or the Windows setup) and the
- * release's checksums file, both downloaded from this repository's releases. Null without either: a release
- * without checksums is never installed.
- */
-function installerFor(assets: ReleaseAsset[]): { installer: ReleaseAsset; checksums: ReleaseAsset } | null {
-  const own = assets.filter(isOwnReleaseAsset);
-  const wanted = process.platform === "darwin" ? (n: string) => n.endsWith(`-${process.arch}.dmg`) : (n: string) => n.endsWith(".exe");
-  const installer = own.find((a) => wanted(a.name));
-  const checksums = own.find((a) => a.name === CHECKSUMS_FILE);
-  return installer && checksums ? { installer, checksums } : null;
-}
-
 async function checkForUpdate(manual = false) {
   try {
     const res = await net.fetch(RELEASES, { headers: { accept: "application/vnd.github+json" } });
     if (!res.ok) throw new Error(`GitHub answered ${res.status}`);
-    const releases = (await res.json()) as { tag_name: string; draft: boolean; prerelease: boolean; assets: ReleaseAsset[] }[];
-    const latest = releases.find((r) => r.tag_name.startsWith(TAG_PREFIX) && !r.draft && !r.prerelease && installerFor(r.assets));
-    const version = latest?.tag_name.slice(TAG_PREFIX.length);
-    const found = latest && installerFor(latest.assets);
-    if (latest && version && /^\d+\.\d+\.\d+$/.test(version) && found && newer(version, app.getVersion())) {
-      const first = update?.version !== version;
-      update = { version, url: found.installer.browser_download_url, file: found.installer.name, checksumsUrl: found.checksums.browser_download_url };
+    const found = availableUpdate((await res.json()) as Release[], app.getVersion());
+    if (found) {
+      const first = update?.version !== found.version;
+      update = found;
       refreshMenu();
       if (first && Notification.isSupported()) {
-        const n = new Notification({ title: `Jobrx ${version} is available`, body: "Choose Install update in the Jobrx menu." });
+        const n = new Notification({ title: `Jobrx ${found.version} is available`, body: "Choose Install update in the Jobrx menu." });
         n.on("click", () => void installUpdate());
         n.show();
       }

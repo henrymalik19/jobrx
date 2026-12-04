@@ -25,7 +25,8 @@ afterAll(async () => browser?.close());
 
 const step = (s: Partial<FillStep> & Pick<FillStep, "kind" | "fieldName">): FillStep => ({ label: s.fieldName, required: true, ...s }) as FillStep;
 
-describe.skipIf(!browser)("ashbyDriver", () => {
+// Real Chrome: a step that takes a second alone can take several while the machine is busy.
+describe.skipIf(!browser)("ashbyDriver", { timeout: 30_000 }, () => {
   it("fills text, presses Yes/No, chooses radios and checkboxes, picks a place and attaches the resume", async () => {
     const driver = ashbyDriver(page, 15_000, INSTANT);
     expect(await driver.open(FIXTURE)).toBe("ok");

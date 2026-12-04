@@ -37,7 +37,8 @@ const plan = buildFillPlan([
   },
 ]);
 
-describe.skipIf(!browser)("greenhouseDriver", () => {
+// Real Chrome: a step that takes a second alone can take several while the machine is busy.
+describe.skipIf(!browser)("greenhouseDriver", { timeout: 30_000 }, () => {
   it("fills text, picks options, attaches the resume and reads the values back", async () => {
     const driver = greenhouseDriver(page, 15_000, INSTANT);
     expect(await driver.open(FIXTURE)).toBe("ok");

@@ -36,6 +36,9 @@ const nextConfig: NextConfig = {
       },
     ];
   },
+  // The end-to-end tests' server (tests/e2e/serve.ts) skips Next's upgrade reminder: run by a coding agent, the
+  // reminder stops the first `next dev` and the tests' server fails to start until it's tried again.
+  ...(process.env.JOBRX_E2E === "1" ? { experimental: { agentUpgrade: false } } : {}),
   cacheComponents: true,
   partialPrefetching: true,
   // Review and Needs you became the To do page and Companies moved to Admin; old links (digest emails) still land.

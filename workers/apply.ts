@@ -42,9 +42,10 @@ import { parseApplyEnv } from "@/shared/env";
 import { shortSha } from "@/shared/version";
 import { egressSummary, meteredFetch } from "@/shared/egress-meter";
 import { MAX_RUNNERS, otherRunnersRunning, reportRunnerStatus, type RunnerStatus } from "@/server/modules/apply/runner-status";
-import { CONTROL_POLL_MS, getRunnerControl, setRunnerPaused, newFills, newFormActions, reportLeftFields, restartAsked, runnerControlSchema, type FormAction, type LeftField, type RunnerControl } from "@/server/modules/apply/runner-control";
+import { CONTROL_POLL_MS, getRunnerControl, setRunnerPaused, newFills, newFormActions, reportLeftFields, runnerControlSchema, type FormAction, type LeftField, type RunnerControl } from "@/server/modules/apply/runner-control";
 import { checkForUpdate, pullUpdate, RESTART_EXIT } from "./apply-update";
 import { desktopPort, SIGNED_OUT_EXIT, TOO_MANY_EXIT, type RunnerMessage, type WaitingForm } from "./runner-messages";
+import { afterControlChange, afterUpdateCheck, idleForUpdate, linkedinMayStart as linkedinAllowed, maySearchLinkedIn, mayStartAnother, searchAgainSoon, signInTabState, type LinkedInState } from "./runner-decisions";
 import { execFileSync } from "node:child_process";
 
 /** Started by the desktop app (desktop/), which signs you in, restarts it and updates it: no git, no terminal. */
@@ -343,18 +344,13 @@ async function main() {
       return null;
     });
     if (!step) return;
-    const blocked = step.kind === "blocked" ? step.why : null;
-    if (blocked && blocked !== status.updateBlocked) log(`update: newer code is on GitHub, but ${blocked}; pull it yourself, then restart`);
-    status.updateBlocked = blocked;
-    if (step.kind === "pull" || step.kind === "restart") {
-      if (!update) log(step.kind === "pull" ? `update: newer code is on GitHub (${shortSha(step.remote ?? "")}); updating once what's open is done (no new applications start meanwhile)` : "update: restarting on the folder's new code once what's open is done (no new applications start meanwhile)");
-      update = step.kind;
-      status.behind = true;
-    }
+    const next = afterUpdateCheck(step, { update, updateBlocked: status.updateBlocked, behind: status.behind });
+    next.logs.forEach(log);
+    ({ update, updateBlocked: status.updateBlocked, behind: status.behind } = next);
   };
   /** Updates and restarts when an update is waiting and nothing is open: no form, search or sign-in tab. */
   const updateIfIdle = async () => {
-    if (!update || open.size > 0 || waiting.size > 0 || searching || signInTab) return;
+    if (!idleForUpdate({ update, open: open.size, waiting: waiting.size, searching: !!searching, signInTab: !!signInTab })) return;
     if (update === "pull") {
       log("update: pulling the newer code");
       const failed = await pullUpdate(log);
@@ -438,16 +434,17 @@ async function main() {
   /** Whether you've signed in on the sign-in tab: LinkedIn work goes on (searching right away). */
   const checkSignIn = async () => {
     if (!signInTab) return;
-    if (signInTab.isClosed()) {
+    const tab = signInTab;
+    const state = await signInTabState(tab, () => linkedinBlocked(tab));
+    if (state === "closed") {
       // Closed without signing in: asked again in a while, with a new search.
       signInTab = null;
       linkedinPaused = null;
-      await setLinkedInSearch(db, userId, new Date(Date.now() - LINKEDIN_SEARCH_MS + 10 * 60_000).toISOString(), runnerId).catch(() => undefined);
+      await setLinkedInSearch(db, userId, searchAgainSoon(Date.now()), runnerId).catch(() => undefined);
       return log("linkedin: the sign-in tab was closed; searching again in 10 minutes (by whichever runner is free)");
     }
-    const url = signInTab.url();
     // Still on the sign-in page, or a check while signing in (a code LinkedIn sent you): not yet.
-    if (!/linkedin\.com/i.test(url) || (await linkedinBlocked(signInTab).catch(() => "signed_out"))) return;
+    if (state === "waiting") return;
     log("linkedin: signed in; LinkedIn work goes on");
     await signInTab.close().catch(() => undefined);
     signInTab = null;
@@ -478,16 +475,9 @@ async function main() {
   /** Each open application's site. */
   const openSources = new Map<string, string>();
   /** Whether another LinkedIn application may start now: on, not paused, none open, and under the caps. */
-  const linkedinMayStart = async (): Promise<boolean> => {
-    // Not while searching: one thing on LinkedIn at a time, as a person would.
-    if (!linkedinOn || linkedinPaused || control.linkedin_paused || searching) return false;
-    if ([...openSources.values()].includes("linkedin")) return false;
-    const now = Date.now();
-    if ((await linkedinSentSince(new Date(now - 3_600_000))) >= env.APPLY_LINKEDIN_PER_HOUR) return false;
-    // Forms opened, sent or not: at most twice the hourly cap, so collecting questions stays at a person's pace.
-    if (linkedinOpens.filter((t) => t > now - 3_600_000).length >= 2 * env.APPLY_LINKEDIN_PER_HOUR) return false;
-    return (await linkedinSentSince(new Date(now - 86_400_000))) < env.APPLY_LINKEDIN_PER_DAY;
-  };
+  const linkedinState = (): LinkedInState => ({ on: linkedinOn, pausedWhy: linkedinPaused, appPaused: control.linkedin_paused, searching: !!searching, openSources: openSources.values() });
+  const linkedinMayStart = (): Promise<boolean> =>
+    linkedinAllowed(linkedinState(), { perHour: env.APPLY_LINKEDIN_PER_HOUR, perDay: env.APPLY_LINKEDIN_PER_DAY }, linkedinOpens, linkedinSentSince, Date.now());
   /** Searches LinkedIn for new Easy Apply jobs matching your roles and filters, and saves them. */
   const searchForJobs = async (previous: number) => {
     const maxAgeHours = searchWindowHours(previous || null, Date.now());
@@ -573,14 +563,9 @@ async function main() {
       if (!next) return;
       const was = control;
       control = next;
-      if (next.paused !== was.paused) log(next.paused ? "paused from the app: no new applications start (what's open stays open)" : "resumed from the app");
-      if (next.linkedin_paused !== was.linkedin_paused) log(next.linkedin_paused ? "linkedin: paused from the app" : "linkedin: resumed from the app");
-      if (restartAsked(next, startedAt) && !update) {
-        if (status.autoUpdate) {
-          log("restart asked from the app: restarting once what's open is done (no new applications start meanwhile)");
-          update = "restart";
-        } else if (!restartAsked(was, startedAt)) log("restart asked from the app, but this runner can't restart itself (start it with pnpm worker:apply)");
-      }
+      const change = afterControlChange(was, next, { startedAt, update, autoUpdate: !!status.autoUpdate });
+      change.logs.forEach(log);
+      if (change.restart) update = "restart";
       for (const [id, action] of newFormActions(next, waiting.keys(), formActionsDone)) {
         formActionsDone.set(id, next.forms[id].at);
         formActions.set(id, action);
@@ -590,7 +575,7 @@ async function main() {
         fills.set(id, values);
       }
       // The app shows the runner went along with it.
-      if (next.paused !== was.paused || next.linkedin_paused !== was.linkedin_paused) {
+      if (change.reportNow) {
         lastReport = 0;
         await heartbeat();
       }
@@ -727,8 +712,7 @@ async function main() {
       const ready = (await listReadyBriefs(db, userId, APPLY_ATS)).filter((a) => !open.has(a.id) && (a.job.source !== "linkedin" || linkedinOk));
       let linkedinStarted = false;
       for (const brief of ready) {
-        // An update waiting: no new ones, so what's open finishes and it restarts (with more always ready, it never would).
-        if (stopping || update || control.paused || open.size >= MAX_OPEN) break;
+        if (!mayStartAnother({ stopping, update, paused: control.paused, open: open.size, maxOpen: MAX_OPEN })) break;
         if (brief.job.source === "linkedin" && linkedinStarted) continue;
         // Waits for the form being filled to be filled; the ones waiting for you don't hold this up.
         const endTurn = await fillTurn();
@@ -762,7 +746,7 @@ async function main() {
       // Every 6 hours, when nothing on LinkedIn is open: new Easy Apply jobs for matching to score. It runs
       // alongside the applications (other sites go on filling); its tab isn't one of the MAX_OPEN open ones.
       // Taken only when this runner is free for it, and only if no other runner took it first.
-      if (!searching && linkedinOn && !linkedinPaused && !control.linkedin_paused && !control.paused && ![...openSources.values()].includes("linkedin")) {
+      if (maySearchLinkedIn({ ...linkedinState(), paused: control.paused })) {
         const turn = await lastLinkedInSearch(db, userId).catch(() => null);
         if (turn && searchDue(turn, new Date()) && (await claimLinkedInSearch(db, userId, runnerId, turn, new Date()).catch(() => false))) {
           const previous = turn.lastSearch ? Date.parse(turn.lastSearch) : 0;

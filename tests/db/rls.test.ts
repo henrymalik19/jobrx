@@ -15,15 +15,10 @@ const { url: URL, anonKey: ANON, serviceRoleKey: SERVICE } = inject("supabase");
 // Error codes for a table that doesn't exist (PostgREST schema cache, Postgres).
 const MISSING = ["PGRST205", "42P01"];
 
-// Every table and view in the public schema.
-const TABLES = [
-  "access_requests", "application_events", "application_evidence_items", "application_questions", "application_status_transitions",
-  "applications", "certifications", "companies", "educations", "email_verifications", "emails", "employment_responsibilities",
-  "employment_skills", "employments", "jobs", "lessons", "llm_calls", "match_criteria", "matches", 
-  "profile_skills", "profiles", "public_applications", "push_subscriptions", "question_aliases", "question_answers", "questions",
-  "resumes", "app_settings", "skill_aliases", "skills", "user_companies", "user_settings", "users", "work_authorizations",
-  "worker_runs", "worker_source_statuses",
-];
+// Every table and view in the public schema, as the database describes itself (so a new table is covered at once).
+const TABLES = Object.keys(
+  ((await fetch(`${URL}/rest/v1/`, { headers: { apikey: SERVICE, authorization: `Bearer ${SERVICE}` } }).then((r) => r.json())) as { definitions: Record<string, unknown> }).definitions,
+).sort();
 
 const opts = { auth: { persistSession: false, autoRefreshToken: false } };
 const service = createClient(URL, SERVICE, opts);
@@ -87,6 +82,10 @@ afterAll(async () => {
 });
 
 describe("anonymous access", () => {
+  it("knows every table, the ones with private rows among them", () => {
+    expect(TABLES).toEqual(expect.arrayContaining(["applications", "profiles", "inbound_emails", "notifications", "user_settings", "users", "public_applications"]));
+  });
+
   it.each(TABLES)("cannot read %s", async (table) => {
     const { data, error } = await anon.from(table).select("*").limit(1);
     expect(MISSING).not.toContain(error?.code); // a missing table must fail, not pass as "denied"
