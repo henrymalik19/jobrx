@@ -51,6 +51,9 @@ const FIXTURES: Record<string, Fixture> = {
   inbound_addresses: { row: (user_id) => ({ user_id, local_part: `u-${randomUUID().replace(/-/g, "").slice(0, 16)}` }), key: byUser() },
   inbound_emails: { row: (user_id) => ({ user_id, provider_id: uniq(), message_id: `<${uniq()}@example.test>`, received_at: new Date().toISOString(), headers: {} }) },
   lessons: { row: (user_id) => ({ user_id, rule: `Rule ${uniq()}` }) },
+  llm_batch_requests: {
+    row: (user_id, p) => ({ user_id, job_id: p.jobId, purpose: `test-${uniq()}`, model: "test-model", request_hash: uniq(), estimated_cost_usd: 0.01 }),
+  },
   llm_calls: { row: (user_id) => ({ user_id, purpose: "test", model: "test-model" }) },
   match_criteria: { row: (user_id) => ({ user_id, roles: [], seniority: [], dealbreakers: [], excluded_companies: [] }), key: byUser() },
   matches: { row: (user_id, p) => ({ user_id, job_id: p.jobId, hard_filter_passed: true }) },

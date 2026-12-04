@@ -55,8 +55,10 @@ export async function tailorResume(input: {
   let problems: string[] = [];
   for (let attempt = 1; attempt <= 2; attempt++) {
     const prompt = buildTailorPrompt({ data: input.data, lessons: input.lessons, posting: input.posting, now: input.now, problems });
-    const res = await input.call({ ...prompt, schema: tailorPlanSchema, maxTokens: 8000, effort: "medium" });
-    input.spend.cost += await recordUsage(input.db, input.userId, { purpose: "tailor", model: res.model, usage: res.usage, jobId: input.jobId });
+    // A batching caller may throw BatchPending here: the resume is made on a later run.
+    const res = await input.call({ ...prompt, schema: tailorPlanSchema, maxTokens: 8000, effort: "medium", tag: { purpose: "tailor", jobId: input.jobId } });
+    // A batched result's cost was recorded when it was collected.
+    if (!res.batched) input.spend.cost += await recordUsage(input.db, input.userId, { purpose: "tailor", model: res.model, usage: res.usage, jobId: input.jobId });
     if (!res.output) {
       problems = [res.error ?? "no output"];
       continue;

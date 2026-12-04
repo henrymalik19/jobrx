@@ -4,7 +4,7 @@ import { check, unwrap } from "@/server/core/errors";
 /** Records one LLM call. */
 export async function insertUsage(
   db: Db,
-  row: Pick<Insert<"llm_calls">, "user_id" | "purpose" | "model" | "input_tokens" | "output_tokens" | "cache_read_tokens" | "cache_write_tokens" | "cost_usd" | "job_id">,
+  row: Pick<Insert<"llm_calls">, "user_id" | "purpose" | "model" | "input_tokens" | "output_tokens" | "cache_read_tokens" | "cache_write_tokens" | "cost_usd" | "job_id" | "batch">,
 ): Promise<void> {
   check(await db.from("llm_calls").insert(row), "record llm usage");
 }
@@ -45,4 +45,13 @@ export async function spendRowsSince(db: Db, userId: string, since: Date): Promi
     for (const r of rows) out.push({ purpose: r.purpose, job_id: r.job_id, cost_usd: Number(r.cost_usd) });
     if (rows.length < 1000) return out;
   }
+}
+
+/** What a user's Claude batch requests still waiting on results are expected to cost (dollars). */
+export async function waitingBatchCost(db: Db, userId: string): Promise<number> {
+  const rows = unwrap(
+    await db.from("llm_batch_requests").select("estimated_cost_usd").eq("user_id", userId).in("status", ["queued", "submitted"]),
+    "sum waiting batch requests",
+  );
+  return rows.reduce((sum, r) => sum + Number(r.estimated_cost_usd), 0);
 }

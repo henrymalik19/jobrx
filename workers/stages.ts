@@ -7,6 +7,7 @@ import { runMatch } from "@/server/modules/matching/matching.service";
 import { createResendSender } from "@/server/integrations/email/resend";
 import { runNotify } from "@/server/modules/notifications/notifications.service";
 import { runPrepare } from "@/server/modules/prepare/prepare.service";
+import { anthropicBatchApi, createBatcher } from "@/server/modules/usage/llm-batches";
 import { runTrackEmail } from "@/server/modules/tracking/tracking.service";
 import { listUsers, type User } from "@/server/modules/users/users.service";
 import { appMailer, JOBRX_FROM } from "@/server/integrations/email/app-mail";
@@ -28,11 +29,19 @@ export const match: Stage = {
   run: (db, userId) => runMatch({ db, userId, call: createClaudeCaller(), log }),
 };
 
-/** Prepare; `limit` caps how many one run makes (below the daily cap). */
+/**
+ * Prepare; `limit` caps how many one run makes (below the daily cap). Drafting and tailoring go out as a
+ * Message Batch (half price; results picked up on a later run) unless PREPARE_BATCH is "off".
+ */
 export const prepare = (limit?: number): Stage => ({
   name: "prepare",
   needs: ["ANTHROPIC_API_KEY"],
-  run: (db, userId) => runPrepare({ db, userId, call: createClaudeCaller(), draftCall: createClaudeCaller(DRAFTING_MODEL), limit, log }),
+  run: (db, userId) => {
+    const direct = createClaudeCaller(DRAFTING_MODEL);
+    if (process.env.PREPARE_BATCH === "off") return runPrepare({ db, userId, call: createClaudeCaller(), draftCall: direct, limit, log });
+    const batcher = createBatcher({ db, userId, api: anthropicBatchApi(), log });
+    return runPrepare({ db, userId, call: createClaudeCaller(), draftCall: batcher.wrap(direct, DRAFTING_MODEL), batcher, limit, log });
+  },
 });
 
 /**
