@@ -271,7 +271,7 @@ async function Todo({ searchParams }: { searchParams: SearchParams }) {
                     <TableCell className={cn("align-top text-muted-foreground max-md:order-4", cardsOnPhone.meta)} data-label="Prepared">{a.prepared_at ? ago(a.prepared_at, now) : "—"}</TableCell>
                     <TableCell className="text-right align-top max-md:order-last max-md:ml-auto">
                       {/* Same rule as Approve on its page: a manual one the runner wrote a note on is yours to apply. */}
-                      <QuickDecide applicationId={a.id} canApprove={a.status === "queued" || (a.status === "manual" && a.apply_note == null)} />
+                      <QuickDecide applicationId={a.id} job={`${a.job.title} at ${a.job.company_name}`} canApprove={a.status === "queued" || (a.status === "manual" && a.apply_note == null)} />
                     </TableCell>
                   </TableRow>
                 ))}

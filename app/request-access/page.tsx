@@ -15,7 +15,7 @@ export default function RequestAccessPage() {
     <main className="flex min-h-screen items-center justify-center px-4">
       <Card className="relative w-full max-w-sm">
         <CardHeader>
-          <CardTitle><Logo /></CardTitle>
+          <CardTitle as="div"><Logo /></CardTitle>
           <h1 className="pt-2 text-lg font-semibold">Request access</h1>
           <CardDescription>Jobrx is invite only for now. Tell us who you are and we&apos;ll be in touch.</CardDescription>
         </CardHeader>

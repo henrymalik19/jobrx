@@ -23,8 +23,9 @@ export default function Home() {
         <p className="max-w-xl text-lg text-muted-foreground">
           Finds the jobs that fit you, prepares each application, and fills the forms for you. You approve what goes out.
         </p>
-        <div>
+        <div className="flex flex-wrap gap-3">
           <Link href="/login" className={buttonVariants({ size: "lg" })}>Sign in</Link>
+          <Link href="/request-access" className={buttonVariants({ size: "lg", variant: "outline" })}>Request access</Link>
         </div>
       </div>
       <ol className="grid gap-4 sm:grid-cols-3">

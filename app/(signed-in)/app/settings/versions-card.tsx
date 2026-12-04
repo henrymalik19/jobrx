@@ -1,5 +1,6 @@
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { isAdmin } from "@/server/auth/admin";
 import { ownerContext } from "@/server/auth/require-owner";
 import { latestDesktopVersion, newerVersion } from "@/server/modules/apply/desktop-release";
 import { listRunnerStatuses, MAX_RUNNERS, runnerRunning, type RunnerStatus } from "@/server/modules/apply/runner-status";
@@ -38,7 +39,7 @@ function UpdateBadge({ runner, sameAsApp, latest }: { runner: RunnerStatus; same
   if (runner.behind) return <Badge className={TONE_BADGE.warning} title="The code changed since it started.">Restart to update</Badge>;
   if (APP_VERSION.sha && !sameAsApp) {
     return (
-      <Badge className={TONE_BADGE.warning} title={runner.appVersion ? "It runs other code than the app: a push that changed the runner builds a new desktop version in about 15 minutes." : runner.autoUpdate ? "It runs other code than the app; it picks up a push within 10 minutes once nothing is open." : "It runs other code than the app."}>
+      <Badge className={TONE_BADGE.warning} title={runner.appVersion ? "It runs other code than the app: a newer Jobrx app usually follows within the hour." : runner.autoUpdate ? "It runs other code than the app; it picks up a push within 10 minutes once nothing is open." : "It runs other code than the app."}>
         Not the app&apos;s version
       </Badge>
     );
@@ -78,21 +79,28 @@ function RunnerBox({ runner, latest, now }: { runner: RunnerStatus; latest: stri
 export async function VersionsCard() {
   const { db, owner } = await ownerContext();
   const now = new Date();
-  const [all, latest] = await Promise.all([listRunnerStatuses(db, owner.id, now), latestDesktopVersion()]);
+  const [all, latest, admin] = await Promise.all([listRunnerStatuses(db, owner.id, now), latestDesktopVersion(), isAdmin(db, owner.id)]);
   const runners = all.filter((r) => runnerRunning(r, now) || now.getTime() - new Date(r.seenAt).getTime() < 86_400_000);
   const runningCount = runners.filter((r) => runnerRunning(r, now)).length;
   return (
     <Card>
       <CardHeader>
         <CardTitle>Versions</CardTitle>
-        <CardDescription>
-          The code the app and the apply runner each run. A push to main deploys the app in a few minutes. The runner in the
-          Jobrx app runs the code it was built from: each push that changes it builds a new version, which the app offers
-          within the hour. One run from the repo checks
-          GitHub every 10 minutes and, once nothing is open, pulls the new code and restarts itself; one started some other way
-          than <code className="rounded bg-muted px-1">pnpm worker:apply</code> needs a restart. Up to {MAX_RUNNERS} runners can run at
-          once, one per computer; they never take the same application.
-        </CardDescription>
+        {admin ? (
+          <CardDescription>
+            The code the app and the apply runner each run. A push to main deploys the app in a few minutes. The runner in the
+            Jobrx app runs the code it was built from: each push that changes it builds a new version, which the app offers
+            within the hour. One run from the repo checks
+            GitHub every 10 minutes and, once nothing is open, pulls the new code and restarts itself; one started some other way
+            than <code className="rounded bg-muted px-1">pnpm worker:apply</code> needs a restart. Up to {MAX_RUNNERS} runners can run at
+            once, one per computer; they never take the same application.
+          </CardDescription>
+        ) : (
+          <CardDescription>
+            The version of the app and of the Jobrx app on each of your computers. When a new Jobrx app is out, it offers the
+            update in its menu. Up to {MAX_RUNNERS} computers can run it at once; they never take the same application.
+          </CardDescription>
+        )}
       </CardHeader>
       <CardContent className="grid gap-4 sm:grid-cols-2">
         <div className="flex min-w-0 flex-col gap-1.5 rounded-lg border p-3">

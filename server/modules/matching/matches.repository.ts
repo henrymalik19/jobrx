@@ -92,6 +92,23 @@ export async function matchCounts(db: Db, userId: string, threshold: number, now
   return { yours, today, week: thisWeek, scored, aboveThreshold, filtered, failed };
 }
 
+/**
+ * The user's newest open jobs (the ones "Your open jobs" counts: matched and not filtered out), newest found
+ * first. Other people's jobs never show, so it agrees with the Jobs page.
+ */
+export async function recentMatchedJobs(db: Db, userId: string, limit: number): Promise<JobListItem[]> {
+  const res = await db
+    .from("matches")
+    .select(`jobs!inner(${LIST_COLUMNS})`)
+    .eq("user_id", userId)
+    .neq("status", "filtered")
+    .is("jobs.closed_at", null)
+    .order("jobs(first_seen_at)", { ascending: false })
+    .limit(limit);
+  if (res.error) unwrap(res, "recent matched jobs");
+  return (res.data ?? []).map((r) => r.jobs as unknown as JobListItem);
+}
+
 /** A job list row with its match outcome. */
 export type MatchedJobRow = JobListItem & { score: number | null; matchStatus: string; filterReason: string | null };
 

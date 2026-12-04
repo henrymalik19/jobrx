@@ -158,8 +158,8 @@ function NextStep({ app, blockers, flags, skip, limit }: {
       <p>{app.apply_note}</p>
     ) : (
       <p>
-        The apply runner on your computer fills the form in Chrome and waits for you to click Submit. Open the Jobrx app (or
-        run <code className="rounded bg-muted px-1">pnpm worker:apply</code>); it picks this up within 20 seconds.
+        The apply runner on your computer fills the form in Chrome and waits for you to click Submit. Open the Jobrx app; it picks this
+        up within 20 seconds.
         {app.apply_note && <span className="mt-1 block text-muted-foreground">{app.apply_note}</span>}
       </p>
     );
@@ -301,7 +301,9 @@ function Decide({ app, lane }: { app: ApplicationWithDetails; lane: TabId | null
         <CardTitle>Decide</CardTitle>
         <CardDescription>
           {app.status === "queued"
-            ? "Approving moves it to your to-submit list; you still submit it yourself."
+            ? runnerFills(app.job.source)
+              ? "Approving moves it to Approved on Applying, where the apply runner fills it in Chrome."
+              : "Approving moves it to Approved on Applying. The runner can't fill this site yet, so you apply on the employer's site."
             : app.status === "manual" && app.apply_note == null
               ? "Approving moves it to Approved, where it waits for the apply runner; or apply yourself and click I applied above."
               : app.status === "manual"

@@ -34,6 +34,7 @@ import {
   listRetryableFailures,
   matchCounts,
   matchesForJobs,
+  recentMatchedJobs,
   replaceFailedMatch,
   searchMatchedJobs,
   type NewMatch,
@@ -261,10 +262,15 @@ export async function getJobMatch(db: Db, userId: string, jobId: string) {
   };
 }
 
-/** A user's match counts, for the overview and Health. */
+/** The user's newest open jobs, for the overview (only their own, like the Jobs page). */
+export async function getRecentMatchedJobs(db: Db, userId: string, limit = 8): Promise<JobListItem[]> {
+  return recentMatchedJobs(db, userId, limit);
+}
+
+/** A user's match counts (and how many target roles they set), for the overview and Health. */
 export async function getMatchSummary(db: Db, userId: string, now = new Date()) {
   const criteria = await getMatchCriteria(db, userId);
-  return { threshold: criteria.threshold, ...(await matchCounts(db, userId, criteria.threshold, now)) };
+  return { threshold: criteria.threshold, roles: criteria.roles.length, ...(await matchCounts(db, userId, criteria.threshold, now)) };
 }
 
 /** What Health shows about a user's matching: the last run, outcome counts, and this month's LLM spend. */

@@ -29,8 +29,23 @@ function useControl(onView: (v: LiveView) => void) {
 }
 
 /** The runner on or off, and its controls: pause, LinkedIn only, restart. */
-function RunnerBar({ view, onView, now }: { view: LiveView; onView: (v: LiveView) => void; now: number }) {
+function RunnerBar({ view, onView, now, downloadUrl }: { view: LiveView; onView: (v: LiveView) => void; now: number; downloadUrl: string }) {
   const { pending, error, run } = useControl(onView);
+  // Never seen: the desktop app isn't installed or signed in yet, so say where to get it.
+  if (!view.running && !view.seenAt) {
+    return (
+      <p className="flex items-start gap-2 text-sm text-muted-foreground" role="status">
+        <span className="mt-1.5 inline-block size-2 shrink-0 rounded-full bg-zinc-400" />
+        <span>
+          The apply runner isn&apos;t set up yet. It fills approved applications on your computer:{" "}
+          <a href={downloadUrl} target="_blank" rel="noreferrer" className="font-medium text-foreground underline underline-offset-2">
+            get the Jobrx app for Mac or Windows
+          </a>
+          , then sign in to it.
+        </span>
+      </p>
+    );
+  }
   const state = !view.running
     ? `Runner is off${view.seenAt ? ` (last seen ${since(view.seenAt, now)})` : ""}.`
     : view.restarting
@@ -113,15 +128,18 @@ function FormControls({ form, view, onView, now }: { form: LiveView["forms"][num
 
 const EVERY_MS = 5_000;
 
-/** Seconds or minutes since a time, kept short for a caption. */
+/** Seconds, minutes, hours or days since a time, kept short for a caption. */
 function since(iso: string | null, now: number): string {
   if (!iso) return "";
   const s = Math.max(0, Math.round((now - new Date(iso).getTime()) / 1000));
-  return s < 60 ? `${s}s ago` : `${Math.round(s / 60)}m ago`;
+  if (s < 60) return `${s}s ago`;
+  if (s < 3600) return `${Math.round(s / 60)}m ago`;
+  if (s < 86_400) return `${Math.round(s / 3600)}h ago`;
+  return `${Math.round(s / 86_400)}d ago`;
 }
 
 /** The forms the runner has open now, each with its step and latest screenshot. */
-export function LiveRunner() {
+export function LiveRunner({ downloadUrl }: { downloadUrl: string }) {
   const [view, setView] = useState<LiveView | null>(null);
   // Set with each answer (nothing shows before the first, so no clock is read while rendering on the server).
   const [now, setNow] = useState(0);
@@ -166,7 +184,7 @@ export function LiveRunner() {
   if (view.forms.length === 0) {
     return (
       <section aria-label="Runner" className="flex flex-col gap-1">
-        <RunnerBar view={view} onView={setView} now={now} />
+        <RunnerBar view={view} onView={setView} now={now} downloadUrl={downloadUrl} />
         {view.running && <p className="text-sm text-muted-foreground">Nothing open in Chrome right now.</p>}
       </section>
     );
@@ -174,7 +192,7 @@ export function LiveRunner() {
   const zoomed = view.forms.find((f) => f.applicationId === big);
   return (
     <section aria-label="Open in Chrome now" className="flex flex-col gap-2">
-      <RunnerBar view={view} onView={setView} now={now} />
+      <RunnerBar view={view} onView={setView} now={now} downloadUrl={downloadUrl} />
       <h2 className="text-sm font-medium">Open in Chrome now</h2>
       <div className="flex gap-3 pb-1 max-md:flex-col md:overflow-x-auto">
         {view.forms.map((f) => (

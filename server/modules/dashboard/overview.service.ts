@@ -1,12 +1,24 @@
 import type { Db } from "@/server/db/types";
 import { countByStatus } from "@/server/modules/applications/applications.service";
-import { getRecentJobs, type JobListItem } from "@/server/modules/jobs/jobs.service";
-import { getMatchSummary } from "@/server/modules/matching/matching.service";
+import type { JobListItem } from "@/server/modules/jobs/jobs.service";
+import { getMatchSummary, getRecentMatchedJobs } from "@/server/modules/matching/matching.service";
+import { getRunnerStatus } from "@/server/modules/apply/runner-status";
+import { hasProfileBasics } from "@/server/modules/profile/profile.service";
 import { latestDiscoveryRun } from "@/server/modules/runs/runs.service";
 import type { WorkerRun } from "@/server/modules/runs/runs.service";
 
 /** One labeled number on the overview, with what it means and where it leads. */
 export type Tile = { label: string; value: number; hint: string; href?: string; status?: string };
+
+/** The first-run steps, each done or not: the overview shows them until all three are done. */
+export type Setup = {
+  /** A name and an application email on Profile. */
+  profile: boolean;
+  /** At least one target role on Search. */
+  roles: boolean;
+  /** The desktop app (the apply runner) has reported, or an application already went out. */
+  runner: boolean;
+};
 
 /** Everything the overview page shows. */
 export type Overview = {
@@ -18,18 +30,27 @@ export type Overview = {
   progress: Tile[];
   /** Last finished discovery run, if any. */
   lastRun: WorkerRun | null;
-  /** Newest open jobs. */
+  /** The user's newest open jobs. */
   recent: JobListItem[];
+  /** Which first-run steps are done. */
+  setup: Setup;
 };
 
-/** Loads a user's overview: job numbers, their application funnel, the last discovery run and the newest jobs. */
+/** Statuses that mean an application went out. */
+const SENT = ["submitted", "confirmed", "responded", "interviewing", "offer", "rejected", "no_reply"] as const;
+
+/** Loads a user's overview: job numbers, their application funnel, the last discovery run, the newest jobs and setup. */
 export async function getOverview(db: Db, userId: string, now: Date): Promise<Overview> {
-  const [byStatus, lastRun, recent, matching] = await Promise.all([
+  const [byStatus, lastRun, recent, matching, profile, runner] = await Promise.all([
     countByStatus(db, userId),
     latestDiscoveryRun(db),
-    getRecentJobs(db, 8),
+    getRecentMatchedJobs(db, userId, 8),
     getMatchSummary(db, userId, now),
+    hasProfileBasics(db, userId),
+    getRunnerStatus(db, userId, now),
   ]);
+  // A runner unseen for a week is forgotten; one that already sent applications still counts as set up.
+  const sent = SENT.some((s) => (byStatus[s] ?? 0) > 0);
   return {
     jobs: [
       { label: "Your open jobs", value: matching.yours, hint: "Open postings from the job boards that pass your search filters.", href: "/app/jobs" },
@@ -58,5 +79,6 @@ export async function getOverview(db: Db, userId: string, now: Date): Promise<Ov
     ],
     lastRun,
     recent,
+    setup: { profile, roles: matching.roles > 0, runner: !!runner || sent },
   };
 }

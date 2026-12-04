@@ -22,7 +22,7 @@ export default function ForgotPage({ searchParams }: { searchParams: Promise<{ e
     <main className="flex min-h-screen items-center justify-center px-4">
       <Card className="w-full max-w-sm">
         <CardHeader>
-          <CardTitle>Reset password</CardTitle>
+          <CardTitle as="h1">Reset password</CardTitle>
           <CardDescription>We&apos;ll email you a link to set a new password.</CardDescription>
         </CardHeader>
         <CardContent className="flex flex-col gap-4">

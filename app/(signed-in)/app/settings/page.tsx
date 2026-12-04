@@ -4,6 +4,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { isAdmin } from "@/server/auth/admin";
 import { ownerContext } from "@/server/auth/require-owner";
 import { loadPlatforms } from "@/server/modules/apply/apply.service";
 import { getPublicHandle, isPublicPageEnabled } from "@/server/modules/public-page/public-page.service";
@@ -121,13 +122,13 @@ async function PublicPageSetting() {
   );
 }
 
-const ATS_LABEL: Record<string, string> = { greenhouse: "Greenhouse", ashby: "Ashby", lever: "Lever" };
+const ATS_LABEL: Record<string, string> = { greenhouse: "Greenhouse", ashby: "Ashby", lever: "Lever", linkedin: "LinkedIn" };
 /** Job sites the runner can't fill yet, listed so it's clear what's covered. */
 const COMING: string[] = [];
 
 async function ApplyRunnerSetting() {
   const { db, owner } = await ownerContext();
-  const platforms = await loadPlatforms(db, owner.id);
+  const [platforms, admin] = await Promise.all([loadPlatforms(db, owner.id), isAdmin(db, owner.id)]);
   const required = platforms[0]?.required ?? 3;
   return (
     <Card>
@@ -135,8 +136,8 @@ async function ApplyRunnerSetting() {
         <CardTitle>Apply runner</CardTitle>
         <CardDescription>
           Runs on your computer in the Jobrx app (
-          <a href={DESKTOP_DOWNLOAD_URL} target="_blank" rel="noreferrer" className="underline underline-offset-2">download it for Mac or Windows</a>, or
-          run <code className="rounded bg-muted px-1">pnpm worker:apply</code> from the repo) and fills approved
+          <a href={DESKTOP_DOWNLOAD_URL} target="_blank" rel="noreferrer" className="underline underline-offset-2">download it for Mac or Windows</a>
+          {admin && <>, or run <code className="rounded bg-muted px-1">pnpm worker:apply</code> from the repo</>}) and fills approved
           applications in Chrome, one job site at a time. Supervised: it fills and you click Submit. After {required} submits in
           a row where you changed nothing, you can let it submit itself. A change or a failure puts it back on supervised.
         </CardDescription>
@@ -169,18 +170,24 @@ async function ApplyRunnerSetting() {
                     </div>
                   </TableCell>
                   <TableCell className="text-right">
-                    <form action={setPlatformModeAction}>
+                    <form action={setPlatformModeAction} className="flex flex-col items-end gap-1">
                       <input type="hidden" name="ats" value={p.ats} />
                       <input type="hidden" name="mode" value={p.mode === "auto" ? "supervised" : "auto"} />
+                      {/* A disabled button can't be focused or show a tooltip, so its reason is text it points to. */}
                       <Button
                         type="submit"
                         size="sm"
                         variant={p.mode === "auto" ? "outline" : "default"}
                         disabled={p.mode !== "auto" && !p.canAuto}
-                        title={p.mode !== "auto" && !p.canAuto ? `Unlocks after ${p.required} clean submits in a row.` : undefined}
+                        aria-describedby={p.mode !== "auto" && !p.canAuto ? `unlock-${p.ats}` : undefined}
                       >
                         {p.mode === "auto" ? "Back to supervised" : "Let it submit"}
                       </Button>
+                      {p.mode !== "auto" && !p.canAuto && (
+                        <span id={`unlock-${p.ats}`} className="text-xs text-muted-foreground">
+                          Unlocks after {p.required} clean submits in a row.
+                        </span>
+                      )}
                     </form>
                   </TableCell>
                 </TableRow>
