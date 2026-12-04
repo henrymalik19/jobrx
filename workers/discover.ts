@@ -3,16 +3,18 @@
 // Exits non-zero only when the run itself fails; per-board failures are
 // recorded in `runs` and shown on the Health page.
 import { createServiceClient } from "@/server/db/service-client";
-import { egressSummary } from "@/shared/egress-meter";
 import { runDiscover } from "@/server/modules/discovery/discovery.service";
+import { recordStatementTimeouts } from "@/server/modules/alerts/alerts.service";
 import { parseWorkerEnv } from "@/shared/env";
+import { finishWorker } from "./stages";
 
 async function main() {
   const db = createServiceClient(parseWorkerEnv(process.env));
+  recordStatementTimeouts(db);
   const summary = await runDiscover({ db, log: (line) => console.log(line) });
   console.log(JSON.stringify({ ok: true, counts: summary.counts }));
-  // What this run downloaded from Supabase, the biggest first.
-  for (const line of egressSummary()) console.log(line);
+  // The owner's alert check, a backstop for notify's (it emails only when RESEND_API_KEY is set here too).
+  await finishWorker(db, { watch: true });
 }
 
 main().catch((err) => {

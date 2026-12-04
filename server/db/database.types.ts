@@ -591,6 +591,48 @@ isOneToOne: false
       referencedColumns: ["id"]
     }
                   ]
+                },"ops_alerts": {
+                  Row: {
+                    "cleared_at": string | null,"key": string,"last_sent_at": string | null,"opened_at": string,"summary": string,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "cleared_at"?: string | null,"key": string,"last_sent_at"?: string | null,"opened_at": string,"summary": string,"updated_at"?: string
+                  }
+                  Update: {
+                    "cleared_at"?: string | null,"key"?: string,"last_sent_at"?: string | null,"opened_at"?: string,"summary"?: string,"updated_at"?: string
+                  }
+                  Relationships: [
+                    
+                  ]
+                },"ops_egress": {
+                  Row: {
+                    "bytes": number,"day": string,"requests": number,"source": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "bytes"?: number,"day": string,"requests"?: number,"source": string
+                  }
+                  Update: {
+                    "bytes"?: number,"day"?: string,"requests"?: number,"source"?: string
+                  }
+                  Relationships: [
+                    
+                  ]
+                },"ops_events": {
+                  Row: {
+                    "created_at": string,"detail": string | null,"id": number,"kind": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "created_at"?: string,"detail"?: string | null,"id"?: never,"kind": string
+                  }
+                  Update: {
+                    "created_at"?: string,"detail"?: string | null,"id"?: never,"kind"?: string
+                  }
+                  Relationships: [
+                    
+                  ]
                 },"platforms": {
                   Row: {
                     "ats": string,"clean_streak": number,"created_at": string,"mode": string,"required_streak": number,"updated_at": string,"user_id": string
@@ -954,6 +996,12 @@ isOneToOne: false
                            },
 "job_title_has_role":
 { Args: { "t": string }; Returns: boolean
+                           },
+"ops_add_egress":
+{ Args: { "p_bytes": number,"p_requests": number,"p_source": string }; Returns: undefined
+                           },
+"ops_database_size":
+{ Args: Record<PropertyKey, never>; Returns: number
                            },
 "sync_board":
 { Args: { "p_company_id": string,"p_external_ids": (string)[],"p_source": string }; Returns: Json

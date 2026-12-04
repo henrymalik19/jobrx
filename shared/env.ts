@@ -16,6 +16,10 @@ const serverSchema = z.object({
   NOTIFY_FROM: z.preprocess(blank, z.string().min(1).optional()),
   // Signs Resend's webhook for mail forwarded to Jobrx (whsec_...); with RESEND_API_KEY, receiving works.
   RESEND_WEBHOOK_SECRET: z.preprocess(blank, z.string().min(1).optional()),
+  // Vercel sends it with the daily cron (/api/cron/watch, the owner's health digest); without it the route refuses.
+  CRON_SECRET: z.preprocess(blank, z.string().min(16).optional()),
+  // Where the owner's alerts go; the owner's sign-in address when unset.
+  ALERT_EMAIL: z.preprocess(blank, z.string().email().optional()),
 });
 
 // Workers (Railway) only need the service-role connection.

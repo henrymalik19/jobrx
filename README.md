@@ -81,6 +81,15 @@ token for the production environment (Railway > project Settings > Tokens). With
 Railway logs are private; GitHub Actions only runs CI. Board failures are recorded per board and shown
 on `/admin/health`; a board that fails twice in a row is retried at most every 2 hours.
 
+**Alerts** (`server/modules/alerts`) email the owner through Resend when something breaks, and again when it clears:
+a cron that failed or is late, approved applications waiting 30 minutes with every runner offline, repeated
+Claude API errors (or 10+ jobs failing to score in a day), the database past 400 MB or worker egress on pace past
+3.5 GB a month (Free plan: 500 MB, 5 GB), and 3+ statement timeouts in a day. Each problem is emailed at most every
+6 hours. The notify worker checks every 15 minutes and discover every 6 hours (each needs `RESEND_API_KEY`); a
+daily Vercel cron (`/api/cron/watch`, signed with `CRON_SECRET`) sends a health digest with the numbers, so a
+silent Railway is noticed too. Workers save what they download from Supabase per day (`ops_egress`) and queries
+the statement timeout cancels (`ops_events`); the web app's and runners' egress isn't counted, hence the margin.
+
 ### Apply runner (your computer only)
 
 **The desktop app** (`desktop/`) is the easy way: the runner in your menu bar (the tray on Windows), for Mac and

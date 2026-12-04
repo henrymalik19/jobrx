@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { egressSummary, meteredFetch, requestKind } from "./egress-meter";
+import { egressReport, egressSummary, meteredFetch, requestKind } from "./egress-meter";
 
 describe("requestKind", () => {
   it("takes ids out and keeps the columns selected", () => {
@@ -30,5 +30,20 @@ describe("meteredFetch", () => {
     expect(summary[1]).toContain("(1×) GET /rest/v1/jobs");
     expect(summary[2]).toContain("(2×) GET /rest/v1/users");
     expect(egressSummary()).toEqual([]);
+  });
+});
+
+describe("egressReport", () => {
+  it("returns the totals with the lines, then starts again", async () => {
+    vi.stubGlobal("fetch", async () => new Response("x".repeat(2_000)));
+    const f = meteredFetch("worker", () => {});
+    await (await f("https://x.supabase.co/rest/v1/jobs?select=id")).text();
+    await (await f("https://x.supabase.co/rest/v1/jobs?select=id")).text();
+    await new Promise((r) => setTimeout(r, 10));
+    const report = egressReport();
+    expect(report).toMatchObject({ bytes: 4_000, requests: 2 });
+    expect(report.lines[0]).toBe("[egress] 4 KB in 2 requests; the biggest:");
+    expect(egressReport()).toEqual({ bytes: 0, requests: 0, lines: [] });
+    vi.unstubAllGlobals();
   });
 });
