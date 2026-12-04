@@ -3,6 +3,7 @@
 //   - the shared catalogs (companies, skills, skill aliases, questions, question aliases) are read-only for them,
 //     so nobody's delete cascades into someone else's skills or answers; the server still adds to them
 //   - llm_calls (what the Claude cap adds up) can be read and added to, never changed, removed or made negative
+//   - llm_batch_requests (waiting ones count against the cap) are read-only: only the service role writes them
 //   - worker_runs: the shared discovery runs and your own, not someone else's
 //   - a resume PDF is read through the application it belongs to, not whatever path your resume row names
 //   - the server-side writers check what they're given: a company's limit only from your skipped application,
@@ -155,6 +156,24 @@ describe("llm_calls", () => {
     expect(data!.map((r) => Number(r.cost_usd))).toEqual([2]);
     // Nobody else's.
     expect((await alice.from("llm_calls").select("id").eq("user_id", bobId)).data).toEqual([]);
+  });
+});
+
+describe("llm_batch_requests", () => {
+  it("are read by their member, never added, changed or removed (a waiting one counts against the cap)", async () => {
+    const jobId = await job("greenhouse", "batch");
+    const { error: seeded } = await service
+      .from("llm_batch_requests")
+      .insert({ user_id: bobId, job_id: jobId, purpose: "draft", model: "test", request_hash: "h", status: "submitted", estimated_cost_usd: 3 });
+    expect(seeded).toBeNull();
+    await bob.from("llm_batch_requests").delete().eq("user_id", bobId);
+    await bob.from("llm_batch_requests").update({ status: "failed", estimated_cost_usd: 0 }).eq("user_id", bobId);
+    const { error: added } = await bob
+      .from("llm_batch_requests")
+      .insert({ user_id: bobId, job_id: jobId, purpose: "tailor", model: "test", request_hash: "h", estimated_cost_usd: 0 });
+    expect(added).not.toBeNull();
+    const { data } = await bob.from("llm_batch_requests").select("purpose, status, estimated_cost_usd").eq("user_id", bobId);
+    expect(data!.map((r) => ({ ...r, estimated_cost_usd: Number(r.estimated_cost_usd) }))).toEqual([{ purpose: "draft", status: "submitted", estimated_cost_usd: 3 }]);
   });
 });
 
