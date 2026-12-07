@@ -286,20 +286,21 @@ describe("apply runner", () => {
       ...deps(fakeDriver({ neverSubmitted: true }).driver),
       waitMs: 0,
       log: (line) => seen.push(line),
-      filled: () => seen.push("filled"),
+      filled: (waiting) => seen.push(waiting ? "filled" : "freed"),
     }, job);
     expect(outcome.result).toBe("handed_back");
-    // Once, after filling and before the wait ran out.
-    expect(seen.filter((l) => l === "filled")).toHaveLength(1);
+    // Once, after filling and before the wait ran out, as a form waiting for you.
+    expect(seen.filter((l) => l === "filled" || l === "freed")).toEqual(["filled"]);
     expect(seen.indexOf("filled")).toBeLessThan(seen.findIndex((l) => l.includes("handed back")));
   });
 
   it("frees the turn to fill once when it hands back before filling", async () => {
     const id = await addApproved("fillahead-blocked");
     const [job] = (await listReadyToApply(db, userId, ["greenhouse"])).filter((a) => a.id === id);
-    let calls = 0;
-    await applyOne({ ...deps(fakeDriver({ challenge: true }).driver), filled: () => calls++ }, job);
-    expect(calls).toBe(1);
+    const calls: boolean[] = [];
+    await applyOne({ ...deps(fakeDriver({ challenge: true }).driver), filled: (waiting) => calls.push(waiting) }, job);
+    // Freed once, and not as a form waiting for you.
+    expect(calls).toEqual([false]);
   });
 
   it("hands back and closes the tab when nobody submits in time", async () => {
@@ -600,9 +601,12 @@ describe("apply runner", () => {
     await db.from("jobs").update({ source: "linkedin", closed_at: null }).eq("id", row!.job_id);
     const [job] = (await listReadyToApply(db, userId, ["linkedin"])).filter((a) => a.id === id);
     const told: string[] = [];
+    const turns: boolean[] = [];
     const driver: FormDriver = { ...fakeDriver().driver, open: async () => "closed" };
-    const out = await applyOne({ ...deps(driver), postingClosed: async (appId) => void told.push(appId) }, job);
+    const out = await applyOne({ ...deps(driver), postingClosed: async (appId) => void told.push(appId), filled: (waiting) => turns.push(waiting) }, job);
     expect(out).toEqual({ result: "closed" });
+    // Its turn is freed, but no form waits for you: no "Ready for you to submit".
+    expect(turns).toEqual([false]);
     const { data: after } = await db.from("applications").select("status, apply_note").eq("id", id).single();
     // Expired, not handed back: there's nothing to apply to.
     expect(after).toEqual({ status: "expired", apply_note: "The posting is no longer accepting applications." });

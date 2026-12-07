@@ -654,12 +654,16 @@ async function main() {
       // While another form waits for you, this one doesn't jump in front of it.
       const others = () => [...waiting.keys()].some((id) => id !== app.id);
       const recorded = { ...record.driver, focus: async () => (others() ? undefined : record.driver.focus()) };
-      const filled = () => {
-        waiting.set(app.id, tab);
-        const form = { id: app.id, title: app.job.title, company: app.job.company_name };
-        forms.set(app.id, form);
-        tell({ type: "waiting", form });
-        tellState();
+      // Its turn to fill is over: the next application can be filled. Only a form left waiting for you is
+      // listed and notified ("Ready for you to submit"); one that closed or was handed back isn't.
+      const filled = (isWaiting: boolean) => {
+        if (isWaiting) {
+          waiting.set(app.id, tab);
+          const form = { id: app.id, title: app.job.title, company: app.job.company_name };
+          forms.set(app.id, form);
+          tell({ type: "waiting", form });
+          tellState();
+        }
         endTurn();
       };
       let outcome = "error";

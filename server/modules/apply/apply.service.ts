@@ -144,10 +144,11 @@ export type ApplyDeps = {
   /** How long to wait before submitting again after the site refused a submission (default 2 minutes). */
   resubmitWaitMs?: number;
   /**
-   * Called once the form is filled and waiting for you (or the run ended before that), so the runner
-   * can fill the next application in another tab meanwhile. Called at most once.
+   * Called once the form is filled and waiting for you (`waiting` true), or the run ended before that (false:
+   * closed, handed back, failed), so the runner can fill the next application in another tab meanwhile. Only a
+   * waiting form is one to tell you about. Called at most once.
    */
-  filled?: () => void;
+  filled?: (waiting: boolean) => void;
   /**
    * Waits for a turn to fill the form again (after the site refused it) while another tab may be
    * filling, and returns the call that ends the turn. Without it, it fills right away.
@@ -418,10 +419,10 @@ async function asDates(driver: FormDriver, steps: FillStep[], now: Date): Promis
  */
 export async function applyOne(deps: ApplyDeps, app: ApplyJob): Promise<ApplyOutcome> {
   let isFilled = false;
-  const filled = () => {
+  const filled = (waiting: boolean) => {
     if (isFilled) return;
     isFilled = true;
-    deps.filled?.();
+    deps.filled?.(waiting);
   };
   try {
     return await run({ ...deps, filled }, app);
@@ -430,8 +431,8 @@ export async function applyOne(deps: ApplyDeps, app: ApplyJob): Promise<ApplyOut
     deps.log(`${app.id}: error: ${err instanceof Error ? (err.stack ?? err.message) : String(err)}`);
     return handBack(deps, app, `The apply runner hit an error: ${err instanceof Error ? err.message.split("\n")[0] : String(err)}`);
   } finally {
-    // Handed back or failed before it was filled: the next one can be filled.
-    filled();
+    // Closed, handed back or failed before it was filled: the next one can be filled (no form waits for you).
+    filled(false);
   }
 }
 
@@ -827,8 +828,8 @@ async function run(deps: ApplyDeps, app: ApplyJob): Promise<ApplyOutcome> {
     },
   };
   if (!(platform.mode === "auto" && !yours && !hold)) await deps.reportLeft?.(app.id, await remote.leftNow().catch(() => [])).catch(() => undefined);
-  // Filled: the next application can be filled in another tab while this one waits.
-  deps.filled?.();
+  // Filled: the next application can be filled in another tab while this one waits for you.
+  deps.filled?.(true);
   let waited = await waitForConfirmation(deps, [...prepared, ...extraSteps], app, platform, waitMs, remote);
   if ("closed" in waited) return fail("The Chrome tab was closed before submitting.");
   if ("handBack" in waited) return { ...(await handBack(deps, app, "Handed back from the app.")), closeTab: true };
