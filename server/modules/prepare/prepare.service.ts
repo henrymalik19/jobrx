@@ -1044,7 +1044,11 @@ async function ensureReadyResumes(
   const { db, userId } = deps;
   const changed = await getUserSetting(db, userId, PROFILE_CHANGED_KEY);
   const order = (s: string) => RESUME_STATUSES.indexOf(s as AppStatus);
+  // LinkedIn applications use the resume on LinkedIn when you chose that: none is made for them unless you
+  // ask (Rebuild). The pass below forces a fresh resume, so it has to leave them out itself.
+  const linkedinOnFile = await usesLinkedInResume(db, userId);
   const due = (await listResumeCandidates(db, userId, RESUME_STATUSES))
+    .filter((a) => !(linkedinOnFile && a.source === "linkedin"))
     .filter((a) => !a.resume || resumeOutdated(a.resume, ctx.profile, typeof changed === "string" ? changed : null))
     .sort((a, b) => order(b.status) - order(a.status));
   let made = 0;

@@ -361,3 +361,29 @@ describe("prepare: drafting and tailoring through a Message Batch", () => {
     expect(direct).toBe(0);
   });
 });
+
+describe("prepare: the resume sweep and LinkedIn's own resume", () => {
+  it("makes no resume for a LinkedIn application while you use the one on LinkedIn, and does once you don't", async () => {
+    const { data: job } = await db
+      .from("jobs")
+      .insert({ company_id: companyId, company_name: `PrepCo ${tag}`, source: "linkedin", external_id: `9${Date.now()}`, url: `https://www.linkedin.com/jobs/view/${tag}/`, title: "Staff Engineer linkedin", dedup_key: `${tag}-prep-linkedin`, description_md: "Build APIs." })
+      .select("id")
+      .single();
+    jobIds.linkedin = job!.id;
+    const { data: app } = await db.from("applications").insert({ user_id: userId, job_id: job!.id, status: "queued", prepared_at: new Date().toISOString() }).select("id").single();
+    const resumeOf = async () => (await db.from("resumes").select("kind").eq("application_id", app!.id).maybeSingle()).data;
+    const sweep = () => runPrepare({ db, userId, call, draftCall, onlyJobIds: [], fetchForm: async () => null });
+
+    const restore = await setUserSettings(db, userId, { linkedin_resume_on_file: true });
+    try {
+      await sweep();
+      expect(await resumeOf()).toBeNull();
+      // The setting off (the default): the sweep makes it like any other.
+      await setUserSettings(db, userId, { linkedin_resume_on_file: false });
+      for (let i = 0; i < 6 && !(await resumeOf()); i++) await sweep();
+      expect(await resumeOf()).toMatchObject({ kind: "tailored" });
+    } finally {
+      await restore();
+    }
+  });
+});

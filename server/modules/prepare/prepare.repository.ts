@@ -165,16 +165,16 @@ export async function listResumeCandidates(
   db: Db,
   userId: string,
   statuses: readonly string[],
-): Promise<{ id: string; status: string; resume: { content: unknown; updated_at: string } | null }[]> {
+): Promise<{ id: string; status: string; source: string; resume: { content: unknown; updated_at: string } | null }[]> {
   const rows = unwrap(
     await db
       .from("applications")
-      .select("id, status, jobs!inner(closed_at), resumes(content, updated_at)")
+      .select("id, status, jobs!inner(closed_at, source), resumes(content, updated_at)")
       .eq("user_id", userId)
       .in("status", [...statuses])
       .is("apply_step", null)
       .is("jobs.closed_at", null),
     "list resume candidates",
-  ) as unknown as { id: string; status: string; resumes: { content: unknown; updated_at: string }[] | { content: unknown; updated_at: string } | null }[];
-  return rows.map((r) => ({ id: r.id, status: r.status, resume: Array.isArray(r.resumes) ? (r.resumes[0] ?? null) : r.resumes }));
+  ) as unknown as { id: string; status: string; jobs: { source: string }; resumes: { content: unknown; updated_at: string }[] | { content: unknown; updated_at: string } | null }[];
+  return rows.map((r) => ({ id: r.id, status: r.status, source: r.jobs.source, resume: Array.isArray(r.resumes) ? (r.resumes[0] ?? null) : r.resumes }));
 }
