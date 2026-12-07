@@ -194,6 +194,33 @@ describe("apply runner", () => {
     expect(await streak()).toEqual({ clean_streak: 1, mode: "supervised" });
   });
 
+  it("has the resume brought up to date just before it fills, and attaches the new one", async () => {
+    const id = await addApproved("fresh-resume");
+    const [job] = (await listReadyToApply(db, userId, ["greenhouse"])).filter((a) => a.id === id);
+    const asked: string[] = [];
+    const refreshResume = async (applicationId: string) => {
+      asked.push(applicationId);
+      await db.from("resumes").update({ sha256: "fresh456" }).eq("application_id", applicationId);
+    };
+    const { driver } = fakeDriver();
+    expect(await applyOne({ ...deps(driver), refreshResume }, job)).toMatchObject({ result: "submitted" });
+    expect(asked).toEqual([id]);
+    const { data: evidence } = await db.from("application_evidence_items").select("detail").eq("application_id", id).eq("kind", "screenshot");
+    expect(evidence?.[0].detail).toMatchObject({ resume_sha256: "fresh456" });
+  });
+
+  it("sends the resume it has when bringing it up to date fails (the Claude budget)", async () => {
+    const id = await addApproved("stale-resume");
+    const [job] = (await listReadyToApply(db, userId, ["greenhouse"])).filter((a) => a.id === id);
+    const { driver } = fakeDriver();
+    const refreshResume = async () => {
+      throw new Error("the app answered 409");
+    };
+    expect(await applyOne({ ...deps(driver), refreshResume }, job)).toMatchObject({ result: "submitted" });
+    const { data: evidence } = await db.from("application_evidence_items").select("detail").eq("application_id", id).eq("kind", "screenshot");
+    expect(evidence?.[0].detail).toMatchObject({ resume_sha256: "abc123" });
+  });
+
   it("resets the streak when the user changed a field before submitting", async () => {
     const id = await addApproved("edited");
     const [job] = (await listReadyToApply(db, userId, ["greenhouse"])).filter((a) => a.id === id);

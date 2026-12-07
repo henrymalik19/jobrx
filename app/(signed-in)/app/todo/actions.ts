@@ -4,9 +4,7 @@ import { refresh } from "next/cache";
 import { ownerContext } from "@/server/auth/require-owner";
 import { catalogClient } from "@/server/db/catalog-client";
 import { ValidationError } from "@/server/core/errors";
-import { createClaudeCaller, DRAFTING_MODEL } from "@/server/integrations/anthropic/claude";
 import { approveApplication, IllegalTransitionError, skipApplication } from "@/server/modules/applications/applications.service";
-import { ensureResume } from "@/server/modules/prepare/prepare.service";
 import type { EmailKind } from "@/server/modules/tracking/classify";
 import { dismissEmail, linkEmail } from "@/server/modules/tracking/tracking.service";
 
@@ -36,8 +34,7 @@ export async function dismissEmailAction(emailId: string): Promise<void> {
 export async function quickApproveAction(applicationId: string): Promise<string | null> {
   const { db, owner } = await ownerContext();
   try {
-    // As on its page: the resume is made first when it's missing or out of date.
-    await ensureResume({ db, userId: owner.id, call: createClaudeCaller(DRAFTING_MODEL) }, applicationId).catch(() => null);
+    // As on its page: the runner brings the resume up to date just before it fills the form.
     await approveApplication(db, catalogClient(), owner.id, applicationId);
   } catch (err) {
     if (err instanceof ValidationError) return err.message;

@@ -222,14 +222,14 @@ async function main() {
   const { name, email, home, school, role } = await profileBasics(db, userId);
   // Required fields a form still has empty: the web app answers them from your profile with Claude.
   /** Asks the app (signed in as you) for something only the server can do, like a Claude call. */
-  const askApp = async <T,>(path: string, input: unknown): Promise<T> => {
+  const askApp = async <T,>(path: string, input: unknown, timeoutMs = 60_000): Promise<T> => {
     const token = (await db.auth.getSession()).data.session?.access_token;
     if (!token) throw new Error("not signed in");
     const res = await fetch(new URL(path, env.APPLY_APP_URL), {
       method: "POST",
       headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
       body: JSON.stringify(input),
-      signal: AbortSignal.timeout(60_000),
+      signal: AbortSignal.timeout(timeoutMs),
     });
     if (!res.ok) throw new Error(`the app answered ${res.status}`);
     return (await res.json()) as T;
@@ -246,6 +246,10 @@ async function main() {
     (await askApp<{ status: string }>("/api/runner/form-questions", { applicationId, questions })).status;
   const postingClosed: NonNullable<ApplyDeps["postingClosed"]> = async (applicationId) => {
     await askApp<{ closed: boolean }>("/api/runner/posting-closed", { applicationId });
+  };
+  // A resume made again with Claude when it's out of date takes up to a couple of minutes.
+  const refreshResume: NonNullable<ApplyDeps["refreshResume"]> = async (applicationId) => {
+    await askApp<{ made: string | null }>("/api/runner/resume", { applicationId }, 130_000);
   };
   const saveApplyLimit: NonNullable<ApplyDeps["saveApplyLimit"]> = async (applicationId, said) => {
     await askApp<{ rule: unknown }>("/api/runner/apply-limit", { applicationId, said: said.slice(0, 1000) });
@@ -669,7 +673,7 @@ async function main() {
       let outcome = "error";
       let closeTab = false;
       try {
-        const result = await applyOne({ db, userId, driver: recorded, extraSteps: greenhouse ? greenhouseExtras(home, school, role) : [], readEmailCode: inbox?.waitForCode, mapFields, alternatives, askInApp, postingClosed, saveApplyLimit, saveResume, fullName: name, email, log: both, filled, fillTurn, requested, fillsRequested, reportLeft }, app);
+        const result = await applyOne({ db, userId, driver: recorded, extraSteps: greenhouse ? greenhouseExtras(home, school, role) : [], readEmailCode: inbox?.waitForCode, mapFields, alternatives, askInApp, postingClosed, saveApplyLimit, refreshResume, saveResume, fullName: name, email, log: both, filled, fillTurn, requested, fillsRequested, reportLeft }, app);
         outcome =
           result.result === "submitted" ? "submitted"
           : result.result === "needs_answers" ? `questions for you: ${result.questions}`

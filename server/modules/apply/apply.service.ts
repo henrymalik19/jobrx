@@ -19,6 +19,7 @@ import {
 import { asPickerDate, buildFillPlan, changedFields, sameText, type FillStep } from "./fill-plan";
 import { listFieldMappings, recordFieldOutcome, type FieldAnswer, type FieldMapping } from "./field-mapping";
 import { usesLinkedInResume } from "./linkedin-resume";
+import { getApplicationResume } from "@/server/modules/resumes/resumes.repository";
 import { applicationHref, notify } from "@/server/modules/notifications/in-app";
 import { LIMIT_CAUSE, LIMIT_MESSAGE, recordLimitReached } from "@/server/modules/companies/apply-limits";
 
@@ -136,6 +137,12 @@ export type ApplyDeps = {
    * finds countries): Claude, on the server. Without it the field is left to you.
    */
   alternatives?: (input: { company: string; title: string; jobId?: string; label: string; kind: string; value: string }) => Promise<string[]>;
+  /**
+   * Makes the application's resume again when it's missing or out of date with your profile (Claude, on the
+   * server), just before it's attached: Approve doesn't wait for it. Without it, or when it fails (the Claude
+   * budget), the one it has is sent.
+   */
+  refreshResume?: (applicationId: string) => Promise<void>;
   /** How long to wait for the user to submit (default 30 minutes). */
   waitMs?: number;
   /** How often to look at the page while waiting (default 2 seconds). */
@@ -700,6 +707,15 @@ async function run(deps: ApplyDeps, app: ApplyJob): Promise<ApplyOutcome> {
   let steps = [...ordered.filter((s) => s.kind === "resume"), ...ordered.filter((s) => s.kind !== "resume")];
   let planSteps = plan.steps;
   if (plan.blockers.length) return handBack(deps, app, `Can't fill the form: ${plan.blockers.join("; ")}.`);
+  if (deps.refreshResume) {
+    try {
+      await deps.refreshResume(app.id);
+      const resume = await getApplicationResume(db, app.id);
+      app = { ...app, resume: resume ? { pdf_path: resume.pdf_path, sha256: resume.sha256 } : null };
+    } catch (err) {
+      log(`${app.id}: couldn't bring the resume up to date, sending the one it has: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
   // On LinkedIn with "use the resume on LinkedIn" on, there's none to attach: LinkedIn's own stays picked
   // (one you had made for this job anyway is sent).
   const onFile = !app.resume?.pdf_path && app.job.source === "linkedin" && (await usesLinkedInResume(db, userId));

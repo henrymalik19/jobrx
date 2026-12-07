@@ -58,9 +58,8 @@ export async function approveAction(_prev: FormMessageState, formData: FormData)
   const applicationId = text(formData, "application_id");
   const lane = laneFrom(formData);
   try {
-    // The runner attaches a resume that matches your profile now: made first when it's missing or out of
-    // date. If it can't be (the Claude budget), the one it has is sent.
-    await ensureResume({ db, userId: owner.id, call: createClaudeCaller(DRAFTING_MODEL) }, applicationId).catch(() => null);
+    // Approving doesn't wait for a resume: the runner has one made just before it fills the form when it's
+    // missing or out of date with your profile (and the prepare run makes them while it isn't running).
     await approveApplication(db, catalogClient(), owner.id, applicationId);
   } catch (err) {
     if (err instanceof ValidationError || err instanceof IllegalTransitionError) return { error: err.message };
