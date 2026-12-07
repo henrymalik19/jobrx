@@ -325,8 +325,11 @@ const RESUBMIT_WAIT_MS = 2 * 60_000;
 /**
  * Waits for the confirmation page, keeping the last field values seen so
  * changes the user made can be found afterwards.
+ *
+ * @param autoSubmitted - The runner already clicked Submit itself: when the site doesn't confirm it soon, you're
+ * told to look at the form (as after submitting from the app), rather than it showing Submitting until it times out.
  */
-async function waitForConfirmation(deps: ApplyDeps, steps: FillStep[], app: ApplyJob, platform: Platform, waitMs?: number, remote?: Remote) {
+async function waitForConfirmation(deps: ApplyDeps, steps: FillStep[], app: ApplyJob, platform: Platform, waitMs?: number, remote?: Remote, autoSubmitted = false) {
   const { driver } = deps;
   const sleep = deps.sleep ?? defaultSleep;
   const pollMs = deps.pollMs ?? 2000;
@@ -336,7 +339,8 @@ async function waitForConfirmation(deps: ApplyDeps, steps: FillStep[], app: Appl
   let askedForCheck = false;
   let askedForCode = false;
   /** When it submitted because you asked from the app, and whether it said that didn't go through. */
-  let submittedAt: number | null = null;
+  let submittedAt: number | null = autoSubmitted ? Date.now() : null;
+  let byApp = false;
   let saidNotThrough = false;
   while (Date.now() < deadline) {
     if (driver.closed()) return { closed: true as const };
@@ -376,12 +380,20 @@ async function waitForConfirmation(deps: ApplyDeps, steps: FillStep[], app: Appl
       await setApplyStep(deps.db, app.id, "submitting", "Submitting, as you asked from the app.");
       await driver.submit().catch((err) => deps.log(`${app.id}: submit failed: ${(err as Error).message}`));
       submittedAt = Date.now();
+      byApp = true;
       saidNotThrough = false;
     }
     if (submittedAt && !saidNotThrough && Date.now() - submittedAt > SUBMIT_FROM_APP_MS) {
       // Still on the form: something on it needs you (a required field, a check).
       saidNotThrough = true;
-      await waitForYou(deps, app, "Submitting from the app didn't go through: the form still needs something. Look at it in the Chrome window, or hand it back.");
+      await waitForYou(
+        deps, app,
+        byApp
+          ? "Submitting from the app didn't go through: the form still needs something. Look at it in the Chrome window, or hand it back."
+          : "Submitted, but the site hasn't confirmed it: the form may still need something. Look at it in the Chrome window and submit it there, or hand it back.",
+      );
+      // You asked from the app, so you're there; otherwise the window comes to the front.
+      if (!byApp) await driver.focus();
     }
     if ((platform.mode === "auto" || submittedAt) && !askedForCheck && (await driver.challenge())) {
       // A check after an automatic submit is the user's to complete, never the runner's.
@@ -403,7 +415,7 @@ async function waitForConfirmation(deps: ApplyDeps, steps: FillStep[], app: Appl
     }
     await sleep(pollMs);
   }
-  return { timedOut: true as const };
+  return { timedOut: true as const, submitted: submittedAt != null };
 }
 
 /** Text answers to the form's date pickers, as the date to type; one that names no date is left as it is (and won't fill). */
@@ -847,7 +859,7 @@ async function run(deps: ApplyDeps, app: ApplyJob): Promise<ApplyOutcome> {
   if (!(platform.mode === "auto" && !yours && !hold)) await deps.reportLeft?.(app.id, await remote.leftNow().catch(() => [])).catch(() => undefined);
   // Filled: the next application can be filled in another tab while this one waits for you.
   deps.filled?.(true);
-  let waited = await waitForConfirmation(deps, [...prepared, ...extraSteps], app, platform, waitMs, remote);
+  let waited = await waitForConfirmation(deps, [...prepared, ...extraSteps], app, platform, waitMs, remote, platform.mode === "auto" && !yours && !hold);
   if ("closed" in waited) return fail("The Chrome tab was closed before submitting.");
   if ("handBack" in waited) return { ...(await handBack(deps, app, "Handed back from the app.")), closeTab: true };
   const refusal = "refused" in waited ? waited.refused : null;
@@ -878,12 +890,19 @@ async function run(deps: ApplyDeps, app: ApplyJob): Promise<ApplyOutcome> {
     } finally {
       endTurn();
     }
-    waited = await waitForConfirmation(deps, [...prepared, ...extraSteps], app, platform, waitMs, remote);
+    waited = await waitForConfirmation(deps, [...prepared, ...extraSteps], app, platform, waitMs, remote, !(yours || left.length));
     if ("closed" in waited) return fail("The Chrome tab was closed before submitting.");
     if ("handBack" in waited) return { ...(await handBack(deps, app, "Handed back from the app.")), closeTab: true };
     if ("refused" in waited) return fail(`The site refused the submission twice, the second time a few minutes later: "${waited.refused}"`);
   }
-  if ("timedOut" in waited) return { ...(await fail(`Nobody submitted the form within ${yours ? "an hour" : "30 minutes"}.`)), closeTab: true };
+  if ("timedOut" in waited) {
+    const within = yours ? "an hour" : "30 minutes";
+    // One that was submitted may have gone through without a confirmation page: check before applying again.
+    const reason = waited.submitted
+      ? `It was submitted, but the site didn't confirm it within ${within}. Check your email or the site for whether it went through before applying again.`
+      : `Nobody submitted the form within ${within}.`;
+    return { ...(await fail(reason)), closeTab: true };
+  }
 
   const changed = platform.mode === "auto" ? [] : changedFields(prepared, waited.last);
   // What it learns: an AI or learned value you left as it was counts toward keeping it; one you changed is kept as you wrote it.

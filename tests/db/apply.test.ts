@@ -338,6 +338,28 @@ describe("apply runner", () => {
     expect((await app(id)).status).toBe("manual");
   });
 
+  it("in auto mode, tells you soon when the site doesn't confirm its submit, and says it was submitted if it times out", async () => {
+    const id = await addApproved("auto-unconfirmed");
+    const before = await streak();
+    await db.from("platforms").upsert({ user_id: userId, ats: "greenhouse", mode: "auto", clean_streak: 3 }, { onConflict: "user_id,ats" });
+    const [job] = (await listReadyToApply(db, userId, ["greenhouse"])).filter((a) => a.id === id);
+    const fake = fakeDriver({ neverSubmitted: true });
+    // Each look at the page is 5 seconds later.
+    const realNow = Date.now;
+    let offset = 0;
+    Date.now = () => realNow() + offset;
+    try {
+      const outcome = await applyOne({ ...deps(fake.driver), waitMs: 60_000, sleep: async () => void (offset += 5000) }, job);
+      expect(fake.submits).toHaveLength(1);
+      expect(outcome).toMatchObject({ result: "handed_back", reason: expect.stringContaining("It was submitted, but the site didn't confirm it") });
+    } finally {
+      Date.now = realNow;
+      await db.from("platforms").update({ mode: before?.mode ?? "supervised", clean_streak: before?.clean_streak ?? 0 }).eq("user_id", userId).eq("ats", "greenhouse");
+    }
+    const { data: told } = await db.from("notifications").select("kind, body").eq("user_id", userId).eq("kind", "runner_waiting").ilike("body", "Submitted, but the site hasn't confirmed it%");
+    expect(told).toHaveLength(1);
+  });
+
   it("submits a waiting form when you ask from the app, as you would", async () => {
     const id = await addApproved("submit-from-app");
     const [job] = (await listReadyToApply(db, userId, ["greenhouse"])).filter((a) => a.id === id);
