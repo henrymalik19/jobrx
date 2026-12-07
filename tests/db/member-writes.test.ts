@@ -211,6 +211,29 @@ describe("resume PDFs", () => {
       await service.from("resumes").delete().in("application_id", [aliceApp, bobApp]);
     }
   });
+
+  it("are written and replaced by their member (Rebuild), only at their own application's path", async () => {
+    const aliceApp = await application(aliceId, await job("greenhouse", "upload-alice"));
+    const bobApp = await application(bobId, await job("greenhouse", "upload-bob"));
+    const pdf = (text: string) => new TextEncoder().encode(`%PDF-1.4 ${text}`);
+    const put = (who: SupabaseClient, id: string, text: string) =>
+      who.storage.from("resumes").upload(`applications/${id}.pdf`, pdf(text), { contentType: "application/pdf", upsert: true });
+    try {
+      // New, then replaced: what Rebuild does.
+      expect((await put(bob, bobApp, "first")).error).toBeNull();
+      expect((await put(bob, bobApp, "second")).error).toBeNull();
+      const got = await bob.storage.from("resumes").download(`applications/${bobApp}.pdf`);
+      expect(await got.data!.text()).toBe("%PDF-1.4 second");
+      // Not at someone else's application, new or existing, nor anywhere else in the bucket.
+      expect((await put(bob, aliceApp, "mine now")).error).not.toBeNull();
+      expect((await put(alice, aliceApp, "alice")).error).toBeNull();
+      expect((await put(bob, aliceApp, "overwrite")).error).not.toBeNull();
+      expect(await (await alice.storage.from("resumes").download(`applications/${aliceApp}.pdf`)).data!.text()).toBe("%PDF-1.4 alice");
+      expect((await bob.storage.from("resumes").upload(`elsewhere/${tag}.pdf`, pdf("x"), { contentType: "application/pdf" })).error).not.toBeNull();
+    } finally {
+      await service.storage.from("resumes").remove([`applications/${aliceApp}.pdf`, `applications/${bobApp}.pdf`]);
+    }
+  });
 });
 
 describe("a company's apply limit, saved by the server for the runner", () => {
