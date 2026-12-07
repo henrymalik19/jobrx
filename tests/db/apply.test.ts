@@ -548,6 +548,23 @@ describe("apply runner", () => {
     }
   });
 
+  it("lists a field left for you once, however many pages showed it", async () => {
+    const id = await addApproved("paged-repeat");
+    const [job] = (await listReadyToApply(db, userId, ["greenhouse"])).filter((a) => a.id === id);
+    const fake = fakeDriver();
+    const agree = { key: "q:i agree", label: "I agree", kind: "agreement" as const, options: [], value: [], required: true };
+    const paged = pagedDriver(fake, [[agree], [agree], [agree]]);
+    const before = await streak();
+    try {
+      await applyOne(deps(paged.driver), job);
+      const { data: evidence } = await db.from("application_evidence_items").select("detail").eq("application_id", id).eq("kind", "screenshot").single();
+      expect((evidence!.detail as { left_for_you: string[] }).left_for_you).toEqual(["I agree"]);
+    } finally {
+      await db.from("field_mappings").delete().eq("user_id", userId).in("field_name", ["first_name", "question_9"]);
+      await db.from("platforms").update({ clean_streak: before?.clean_streak ?? 0, mode: before?.mode ?? "supervised" }).eq("user_id", userId).eq("ats", "greenhouse");
+    }
+  });
+
   it("stops on a page it can't get past and leaves the rest to you", async () => {
     const id = await addApproved("paged-stuck");
     const [job] = (await listReadyToApply(db, userId, ["greenhouse"])).filter((a) => a.id === id);

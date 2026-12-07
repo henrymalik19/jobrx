@@ -785,7 +785,8 @@ async function run(deps: ApplyDeps, app: ApplyJob): Promise<ApplyOutcome> {
   const byAi = extra.ai.length ? ` Filled by AI from your profile, check them: ${list(extra.ai.map((e) => e.label))}.` : "";
   // Required fields it tried and couldn't fill (a box that wouldn't take the value) are left to you too,
   // with the rest of the form filled, rather than handing the whole application back.
-  const left = [...missed.filter((m) => !extra.left.includes(m)), ...extra.left];
+  // Once each: a page walked more than once (LinkedIn) reports the same field each time.
+  const left = [...new Set([...missed, ...extra.left])];
   const leftForYou = left.length ? ` Left for you: ${list(left)}.` : "";
   // New AI answers and fields left to you always wait for you, even in auto mode; learned ones don't.
   const hold = extra.ai.length > 0 || left.length > 0;
