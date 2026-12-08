@@ -69,6 +69,12 @@ describe("availableUpdate", () => {
     expect(availableUpdate([release("desktop-v1.0", BOTH)], "0.1.0", "win32", "x64")).toBeNull();
   });
 
+  it("offers the highest version, whatever order GitHub lists them in", () => {
+    const releases = [release("desktop-v0.1.9", BOTH), release("desktop-v0.1.8", BOTH), release("desktop-v0.1.10", BOTH)];
+    expect(availableUpdate(releases, "0.1.9", "win32", "x64")?.version).toBe("0.1.10");
+    expect(availableUpdate(releases, "0.1.10", "win32", "x64")).toBeNull();
+  });
+
   it("skips drafts, pre-releases and other tags", () => {
     const releases = [
       release("desktop-v0.3.0", BOTH, { draft: true }),

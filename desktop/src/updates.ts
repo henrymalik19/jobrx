@@ -38,13 +38,19 @@ export function installerFor(
 
 /**
  * The newest published release with an installer and checksums for this computer, when its version (x.y.z) is
- * newer than `current`; else null. GitHub lists releases newest first; drafts, pre-releases and releases without
- * this computer's installer are skipped.
+ * newer than `current`; else null. Drafts, pre-releases and releases without this computer's installer are
+ * skipped. The newest is the highest version, not the first listed: GitHub's order isn't by version (0.1.10 came
+ * after 0.1.9 and 0.1.8).
  */
 export function availableUpdate(releases: Release[], current: string, platform: string = process.platform, arch: string = process.arch): Update | null {
-  const latest = releases.find((r) => r.tag_name.startsWith(TAG_PREFIX) && !r.draft && !r.prerelease && installerFor(r.assets, platform, arch));
-  const version = latest?.tag_name.slice(TAG_PREFIX.length);
-  const found = latest && installerFor(latest.assets, platform, arch);
-  if (!latest || !version || !/^\d+\.\d+\.\d+$/.test(version) || !found || !newer(version, current)) return null;
-  return { version, url: found.installer.browser_download_url, file: found.installer.name, checksumsUrl: found.checksums.browser_download_url };
+  let best: Update | null = null;
+  for (const r of releases) {
+    if (!r.tag_name.startsWith(TAG_PREFIX) || r.draft || r.prerelease) continue;
+    const version = r.tag_name.slice(TAG_PREFIX.length);
+    if (!/^\d+\.\d+\.\d+$/.test(version)) continue;
+    const found = installerFor(r.assets, platform, arch);
+    if (!found || (best && !newer(version, best.version))) continue;
+    best = { version, url: found.installer.browser_download_url, file: found.installer.name, checksumsUrl: found.checksums.browser_download_url };
+  }
+  return best && newer(best.version, current) ? best : null;
 }
