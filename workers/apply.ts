@@ -42,7 +42,7 @@ import { parseApplyEnv } from "@/shared/env";
 import { shortSha } from "@/shared/version";
 import { egressSummary, meteredFetch } from "@/shared/egress-meter";
 import { MAX_RUNNERS, otherRunnersRunning, reportRunnerStatus, type RunnerStatus } from "@/server/modules/apply/runner-status";
-import { CONTROL_POLL_MS, getRunnerControl, setRunnerPaused, newFills, newFormActions, reportLeftFields, runnerControlSchema, type FormAction, type LeftField, type RunnerControl } from "@/server/modules/apply/runner-control";
+import { CONTROL_POLL_MS, getRunnerControl, runnerHeld, setRunnerOff, setRunnerPaused, newFills, newFormActions, reportLeftFields, runnerControlSchema, type FormAction, type LeftField, type RunnerControl } from "@/server/modules/apply/runner-control";
 import { checkForUpdate, pullUpdate, RESTART_EXIT } from "./apply-update";
 import { desktopPort, SIGNED_OUT_EXIT, TOO_MANY_EXIT, type RunnerMessage, type WaitingForm } from "./runner-messages";
 import { afterControlChange, afterUpdateCheck, idleForUpdate, linkedinMayStart as linkedinAllowed, maySearchLinkedIn, mayStartAnother, searchAgainSoon, signInTabState, type LinkedInState } from "./runner-decisions";
@@ -331,6 +331,7 @@ async function main() {
     status.seenAt = new Date().toISOString();
     status.open = [...open];
     status.paused = control.paused;
+    status.off = control.off.includes(runnerId);
     status.linkedinPaused = control.linkedin_paused;
     await reportRunnerStatus(db, userId, status).catch(() => undefined);
   };
@@ -567,7 +568,7 @@ async function main() {
       if (!next) return;
       const was = control;
       control = next;
-      const change = afterControlChange(was, next, { startedAt, update, autoUpdate: !!status.autoUpdate });
+      const change = afterControlChange(was, next, { startedAt, update, autoUpdate: !!status.autoUpdate, runnerId });
       change.logs.forEach(log);
       if (change.restart) update = "restart";
       for (const [id, action] of newFormActions(next, waiting.keys(), formActionsDone)) {
@@ -582,6 +583,7 @@ async function main() {
       if (change.reportNow) {
         lastReport = 0;
         await heartbeat();
+        tellState();
       }
     })().finally(() => (controlBusy = false));
   }, CONTROL_POLL_MS);
@@ -610,7 +612,7 @@ async function main() {
       name,
       filling: open.size - waiting.size,
       waiting: [...waiting.keys()].flatMap((id) => forms.get(id) ?? []),
-      paused: control.paused,
+      paused: runnerHeld(control, runnerId),
       linkedinPaused: control.linkedin_paused || !!linkedinPaused,
       updating: !!update,
     });
@@ -618,7 +620,9 @@ async function main() {
     if (data.type === "stop") void stop();
     else if (data.type === "focus") void waiting.get(data.id)?.bringToFront().catch(() => undefined);
     else if (data.type === "pause") {
-      void setRunnerPaused(db, userId, data.paused).then((next) => {
+      // Resume from its menu also turns this computer's runner back on, if it was turned off from the app.
+      const resume = data.paused || !control.off.includes(runnerId) ? Promise.resolve() : setRunnerOff(db, userId, runnerId, false).then(() => undefined);
+      void resume.then(() => setRunnerPaused(db, userId, data.paused)).then((next) => {
         control = next;
         log(next.paused ? "paused: no new applications start (what's open stays open)" : "resumed");
         tellState();
@@ -720,7 +724,7 @@ async function main() {
       const ready = (await listReadyBriefs(db, userId, APPLY_ATS)).filter((a) => !open.has(a.id) && (a.job.source !== "linkedin" || linkedinOk));
       let linkedinStarted = false;
       for (const brief of ready) {
-        if (!mayStartAnother({ stopping, update, paused: control.paused, open: open.size, maxOpen: MAX_OPEN })) break;
+        if (!mayStartAnother({ stopping, update, paused: runnerHeld(control, runnerId), open: open.size, maxOpen: MAX_OPEN })) break;
         if (brief.job.source === "linkedin" && linkedinStarted) continue;
         // Waits for the form being filled to be filled; the ones waiting for you don't hold this up.
         const endTurn = await fillTurn();
@@ -754,7 +758,7 @@ async function main() {
       // Every 6 hours, when nothing on LinkedIn is open: new Easy Apply jobs for matching to score. It runs
       // alongside the applications (other sites go on filling); its tab isn't one of the MAX_OPEN open ones.
       // Taken only when this runner is free for it, and only if no other runner took it first.
-      if (maySearchLinkedIn({ ...linkedinState(), paused: control.paused })) {
+      if (maySearchLinkedIn({ ...linkedinState(), paused: runnerHeld(control, runnerId) })) {
         const turn = await lastLinkedInSearch(db, userId).catch(() => null);
         if (turn && searchDue(turn, new Date()) && (await claimLinkedInSearch(db, userId, runnerId, turn, new Date()).catch(() => false))) {
           const previous = turn.lastSearch ? Date.parse(turn.lastSearch) : 0;

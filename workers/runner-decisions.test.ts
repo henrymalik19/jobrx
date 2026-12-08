@@ -181,6 +181,13 @@ describe("afterControlChange", () => {
     expect(afterControlChange(control(), control({ linkedin_paused: true }), r)).toMatchObject({ logs: ["linkedin: paused from the app"], reportNow: true });
   });
 
+  it("logs this runner turned off or on from the app and reports it at once, not another's", () => {
+    const mine = { ...r, runnerId: "mac" };
+    expect(afterControlChange(control(), control({ off: ["mac"] }), mine)).toEqual({ logs: [expect.stringMatching(/^turned off from the app/)], restart: false, reportNow: true });
+    expect(afterControlChange(control({ off: ["mac"] }), control(), mine).logs).toEqual(["turned back on from the app"]);
+    expect(afterControlChange(control(), control({ off: ["pc"] }), mine)).toEqual({ logs: [], restart: false, reportNow: false });
+  });
+
   it("restarts when asked after it started, if it can restart itself", () => {
     const asked = control({ restart_at: "2026-12-03T11:00:00.000Z" });
     expect(afterControlChange(control(), asked, r)).toMatchObject({ restart: true, reportNow: false });

@@ -3,10 +3,12 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { isAdmin } from "@/server/auth/admin";
 import { ownerContext } from "@/server/auth/require-owner";
 import { latestDesktopVersion, newerVersion } from "@/server/modules/apply/desktop-release";
+import { getRunnerControl } from "@/server/modules/apply/runner-control";
 import { listRunnerStatuses, MAX_RUNNERS, runnerRunning, type RunnerStatus } from "@/server/modules/apply/runner-status";
 import { ago } from "@/shared/format";
 import { APP_VERSION, shortSha } from "@/shared/version";
 import { TONE_BADGE } from "../../_components/status";
+import { RunnerSwitch } from "./runner-switch";
 
 const COMMITS = "https://github.com/henrymalik19/jobrx/commit/";
 
@@ -47,15 +49,19 @@ function UpdateBadge({ runner, sameAsApp, latest }: { runner: RunnerStatus; same
   return <Badge className={TONE_BADGE.info}>Same as the app</Badge>;
 }
 
-/** One runner: which computer, whether it's running, the code it runs, and whether it's current. */
-function RunnerBox({ runner, latest, now }: { runner: RunnerStatus; latest: string | null; now: Date }) {
+/** One runner: which computer, whether it's running (or turned off), the code it runs, whether it's current, and its switch. */
+function RunnerBox({ runner, latest, now, off }: { runner: RunnerStatus; latest: string | null; now: Date; off: boolean }) {
   const running = runnerRunning(runner, now);
   const sameAsApp = !!APP_VERSION.sha && runner.version === APP_VERSION.sha;
+  // Turned off from here, and whether the runner has gone along with it yet (it reads it within a few seconds).
+  const state = !running ? { label: "Not running", tone: TONE_BADGE.muted }
+    : off ? { label: runner.off ? "Turned off" : "Turning off…", tone: TONE_BADGE.warning }
+    : { label: runner.off ? "Turning on…" : "Running", tone: TONE_BADGE.success };
   return (
     <div className="flex min-w-0 flex-col gap-1.5 rounded-lg border p-3">
       <span className="flex flex-wrap items-center gap-2 text-sm font-medium">
         <span className="min-w-0 truncate">{runner.machine ?? "Apply runner"}</span>
-        <Badge className={running ? TONE_BADGE.success : TONE_BADGE.muted}>{running ? "Running" : "Not running"}</Badge>
+        <Badge className={state.tone}>{state.label}</Badge>
         {running && <UpdateBadge runner={runner} sameAsApp={sameAsApp} latest={latest} />}
       </span>
       <Commit sha={runner.version} message={runner.message} />
@@ -67,19 +73,19 @@ function RunnerBox({ runner, latest, now }: { runner: RunnerStatus; latest: stri
         {running && runner.autoUpdate && !runner.appVersion && runner.runnerId ? " · updates itself" : ""}
         {!runner.runnerId ? " · an older version (update it to see its computer)" : ""}
       </span>
+      {runner.runnerId && (running || off) && <RunnerSwitch runnerId={runner.runnerId} machine={runner.machine ?? "this computer"} off={off} />}
     </div>
   );
 }
 
 /**
- * Versions: the commit the app runs (and when it was deployed), and the one each apply runner on your computers
- * runs (up to MAX_RUNNERS at once), with whether it's running and whether it's current. Runners stopped more than
- * a day ago are left off.
+ * Versions: the commit each apply runner on your computers runs (up to MAX_RUNNERS at once), with whether it's
+ * running and whether it's current, and a switch to turn it off or on. Runners stopped more than a day ago are left off.
  */
 export async function VersionsCard() {
   const { db, owner } = await ownerContext();
   const now = new Date();
-  const [all, latest, admin] = await Promise.all([listRunnerStatuses(db, owner.id, now), latestDesktopVersion(), isAdmin(db, owner.id)]);
+  const [all, latest, admin, control] = await Promise.all([listRunnerStatuses(db, owner.id, now), latestDesktopVersion(), isAdmin(db, owner.id), getRunnerControl(db, owner.id)]);
   const runners = all.filter((r) => runnerRunning(r, now) || now.getTime() - new Date(r.seenAt).getTime() < 86_400_000);
   const runningCount = runners.filter((r) => runnerRunning(r, now)).length;
   return (
@@ -88,28 +94,25 @@ export async function VersionsCard() {
         <CardTitle>Versions</CardTitle>
         {admin ? (
           <CardDescription>
-            The code the app and the apply runner each run. A push to main deploys the app in a few minutes. The runner in the
+            The code each apply runner runs. A push to main deploys the app in a few minutes. The runner in the
             Jobrx app runs the code it was built from: each push that changes it builds a new version, which the app offers
             within the hour. One run from the repo checks
             GitHub every 10 minutes and, once nothing is open, pulls the new code and restarts itself; one started some other way
             than <code className="rounded bg-muted px-1">pnpm worker:apply</code> needs a restart. Up to {MAX_RUNNERS} runners can run at
-            once, one per computer; they never take the same application.
+            once, one per computer; they never take the same application. Turn one off to stop it starting new applications
+            while the others go on.
           </CardDescription>
         ) : (
           <CardDescription>
-            The version of the app and of the Jobrx app on each of your computers. When a new Jobrx app is out, it offers the
-            update in its menu. Up to {MAX_RUNNERS} computers can run it at once; they never take the same application.
+            The Jobrx app on each of your computers. When a new one is out, it offers the update in its menu. Up to{" "}
+            {MAX_RUNNERS} computers can run it at once; they never take the same application. Turn one off to stop it starting
+            new applications while the others go on.
           </CardDescription>
         )}
       </CardHeader>
       <CardContent className="grid gap-4 sm:grid-cols-2">
-        <div className="flex min-w-0 flex-col gap-1.5 rounded-lg border p-3">
-          <span className="text-sm font-medium">App</span>
-          <Commit sha={APP_VERSION.sha} message={APP_VERSION.message} />
-          {APP_VERSION.builtAt && <span className="text-xs text-muted-foreground">Deployed {ago(APP_VERSION.builtAt, now)}</span>}
-        </div>
         {runners.length ? (
-          runners.map((r) => <RunnerBox key={r.runnerId ?? "older"} runner={r} latest={latest} now={now} />)
+          runners.map((r) => <RunnerBox key={r.runnerId ?? "older"} runner={r} latest={latest} now={now} off={!!r.runnerId && control.off.includes(r.runnerId)} />)
         ) : (
           <div className="flex min-w-0 flex-col gap-1.5 rounded-lg border p-3">
             <span className="text-sm font-medium">Apply runner</span>

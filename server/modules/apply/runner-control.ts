@@ -1,4 +1,5 @@
-// Controlling the apply runner from the app (your phone, say): pause and resume it, pause LinkedIn only, restart it,
+// Controlling the apply runner from the app (your phone, say): pause and resume it, turn one computer's off or on,
+// pause LinkedIn only, restart it,
 // and submit or hand back a form it has open and waiting for you.
 //
 // The app writes what you asked for to one setting (`apply_runner_control`); only the app writes it. The runner
@@ -26,6 +27,8 @@ export const runnerControlSchema = z.object({
   paused: z.boolean().default(false),
   /** Starts no new LinkedIn applications and doesn't search LinkedIn. */
   linkedin_paused: z.boolean().default(false),
+  /** Runners turned off from the app, by id: each starts nothing new (what it has open stays open); the others go on. */
+  off: z.array(z.string()).default([]),
   /** A restart asked for at this time: a runner started before it restarts once what's open is done. */
   restart_at: z.string().nullable().default(null),
   /** The last action asked for each open form, by application id. */
@@ -52,6 +55,15 @@ async function save(db: Db, userId: string, change: (c: RunnerControl) => Runner
 export function setRunnerPaused(db: Db, userId: string, paused: boolean): Promise<RunnerControl> {
   return save(db, userId, (c) => ({ ...c, paused }));
 }
+
+/** Turns one runner (one computer) off, or back on; the others are left as they are. */
+export function setRunnerOff(db: Db, userId: string, runnerId: string, off: boolean): Promise<RunnerControl> {
+  if (!runnerId) throw new ValidationError("That runner is from an older version: update it to turn it off from here.");
+  return save(db, userId, (c) => ({ ...c, off: off ? [...new Set([...c.off, runnerId])] : c.off.filter((id) => id !== runnerId) }));
+}
+
+/** Whether this runner starts nothing new: everything's paused, or it's turned off. */
+export const runnerHeld = (control: RunnerControl, runnerId: string) => control.paused || control.off.includes(runnerId);
 
 /** Pauses LinkedIn work only, or lets it go on. */
 export function setLinkedInPaused(db: Db, userId: string, paused: boolean): Promise<RunnerControl> {

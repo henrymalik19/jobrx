@@ -6,6 +6,7 @@ import { APPLY_ATS, setPlatformMode } from "@/server/modules/apply/apply.service
 import { ValidationError } from "@/server/core/errors";
 import { setPublicHandle, setPublicPageEnabled } from "@/server/modules/public-page/public-page.service";
 import { setLinkedInResume } from "@/server/modules/apply/linkedin-resume";
+import { setRunnerOff } from "@/server/modules/apply/runner-control";
 import { removePushSubscription, savePushSubscription, sendPush, type BrowserSubscription } from "@/server/modules/notifications/push";
 import { setDigestSettings } from "@/server/modules/notifications/notifications.service";
 import { sendForwardingTest } from "@/server/modules/inbound/inbound.service";
@@ -13,6 +14,19 @@ import { appMailer } from "@/server/integrations/email/app-mail";
 import { createServiceClient } from "@/server/db/service-client";
 import { serverEnv } from "@/shared/env";
 import type { FormMessageState } from "../../_components/form-message";
+
+/** Turns one computer's runner off (it starts nothing new; what's open stays open) or back on; returns an error or null. */
+export async function setRunnerOffAction(runnerId: string, off: boolean): Promise<string | null> {
+  const { db, owner } = await ownerContext();
+  try {
+    await setRunnerOff(db, owner.id, String(runnerId), off === true);
+  } catch (err) {
+    if (err instanceof ValidationError) return err.message;
+    throw err;
+  }
+  refresh();
+  return null;
+}
 
 /** Chooses the resume LinkedIn applications send (field `onFile` = "true": the one on LinkedIn; else tailored). */
 export async function setLinkedInResumeAction(formData: FormData) {

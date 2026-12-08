@@ -1,12 +1,19 @@
 import { describe, expect, it } from "vitest";
-import { newFills, newFormActions, restartAsked, runnerControlSchema } from "./runner-control";
+import { newFills, newFormActions, restartAsked, runnerControlSchema, runnerHeld } from "./runner-control";
 
 const control = (forms: Record<string, { action: "submit" | "hand_back"; at: string }>, restart_at: string | null = null) =>
   runnerControlSchema.parse({ forms, restart_at });
 
 describe("runner control", () => {
   it("reads nothing asked from an empty setting", () => {
-    expect(runnerControlSchema.parse({})).toEqual({ paused: false, linkedin_paused: false, restart_at: null, forms: {}, fills: {} });
+    expect(runnerControlSchema.parse({})).toEqual({ paused: false, linkedin_paused: false, off: [], restart_at: null, forms: {}, fills: {} });
+  });
+
+  it("holds a runner turned off, or every runner when paused", () => {
+    const off = runnerControlSchema.parse({ off: ["mac"] });
+    expect(runnerHeld(off, "mac")).toBe(true);
+    expect(runnerHeld(off, "pc")).toBe(false);
+    expect(runnerHeld(runnerControlSchema.parse({ paused: true }), "pc")).toBe(true);
   });
 
   it("takes each form's action once, and only for forms the runner has open", () => {

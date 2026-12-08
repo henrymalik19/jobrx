@@ -98,16 +98,19 @@ export function afterUpdateCheck(
 }
 
 /**
- * What a change from the app (Applying: pause, LinkedIn, restart) means: what to log, whether to restart once
+ * What a change from the app (Applying: pause, LinkedIn, restart; Settings: this runner off or on) means: what to log, whether to restart once
  * idle, and whether to report at once so the app shows the runner went along with it.
  */
 export function afterControlChange(
   was: RunnerControl,
   next: RunnerControl,
-  r: { startedAt: string; update: PendingUpdate; autoUpdate: boolean },
+  r: { startedAt: string; update: PendingUpdate; autoUpdate: boolean; runnerId?: string },
 ): { logs: string[]; restart: boolean; reportNow: boolean } {
   const logs: string[] = [];
   if (next.paused !== was.paused) logs.push(next.paused ? "paused from the app: no new applications start (what's open stays open)" : "resumed from the app");
+  const wasOff = !!r.runnerId && was.off.includes(r.runnerId);
+  const isOff = !!r.runnerId && next.off.includes(r.runnerId);
+  if (isOff !== wasOff) logs.push(isOff ? "turned off from the app: no new applications start here (what's open stays open)" : "turned back on from the app");
   if (next.linkedin_paused !== was.linkedin_paused) logs.push(next.linkedin_paused ? "linkedin: paused from the app" : "linkedin: resumed from the app");
   let restart = false;
   if (restartAsked(next, r.startedAt) && !r.update) {
@@ -116,5 +119,5 @@ export function afterControlChange(
       restart = true;
     } else if (!restartAsked(was, r.startedAt)) logs.push("restart asked from the app, but this runner can't restart itself (start it with pnpm worker:apply)");
   }
-  return { logs, restart, reportNow: next.paused !== was.paused || next.linkedin_paused !== was.linkedin_paused };
+  return { logs, restart, reportNow: next.paused !== was.paused || next.linkedin_paused !== was.linkedin_paused || isOff !== wasOff };
 }

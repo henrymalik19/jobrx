@@ -23,9 +23,18 @@ test("lists each running runner by its computer", async ({ page }) => {
     await expect(page.getByText("DESKTOP-PC")).toBeVisible();
     await expect(page.getByText(/2 of at most 3 runners are running/)).toBeVisible();
     await expect(page.getByText(/Desktop app 0\.1\.2 · Started .* · 1 open/)).toBeVisible();
+
+    // Turning one computer's runner off leaves the other on; turning it back on clears it.
+    await page.getByRole("button", { name: "Turn off the runner on Malik-MacBook" }).click();
+    await expect(page.getByText("Turning off…")).toBeVisible();
+    const { data } = await db.from("user_settings").select("value").eq("user_id", E2E_USER.id).eq("key", "apply_runner_control").single();
+    expect((data!.value as { off: string[] }).off).toEqual(["e2e-mac"]);
+    await page.getByRole("button", { name: "Turn on the runner on Malik-MacBook" }).click();
+    await expect(page.getByRole("button", { name: "Turn off the runner on Malik-MacBook" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Turn off the runner on DESKTOP-PC" })).toBeVisible();
     if (process.env.E2E_SHOTS) await page.getByText("Versions", { exact: true }).locator("xpath=ancestor::*[@data-slot='card'][1]").screenshot({ path: `${process.env.E2E_SHOTS}/settings-runners.png` });
   } finally {
-    await db.from("user_settings").delete().eq("user_id", E2E_USER.id).in("key", ["apply_runner:e2e-mac", "apply_runner:e2e-pc"]);
+    await db.from("user_settings").delete().eq("user_id", E2E_USER.id).in("key", ["apply_runner:e2e-mac", "apply_runner:e2e-pc", "apply_runner_control"]);
   }
 });
 
