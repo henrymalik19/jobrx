@@ -3,7 +3,7 @@ import { z } from "zod";
 /** Remote filter values (match `jobs.remote_type`), plus "any". */
 export const REMOTE_OPTIONS = ["any", "remote", "hybrid", "onsite", "unknown"] as const;
 /** Site filter values (match `jobs.source`), plus "any". */
-export const SITE_OPTIONS = ["any", "greenhouse", "ashby", "lever", "linkedin"] as const;
+export const SITE_OPTIONS = ["any", "greenhouse", "ashby", "lever", "linkedin", "paraform"] as const;
 /** Which jobs to show by open/closed state. */
 export const STATE_OPTIONS = ["open", "closed", "all"] as const;
 /** How recently a job was first found, in days ("any" = no limit). */

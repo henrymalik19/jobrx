@@ -9,6 +9,7 @@ const SITE: Record<string, { label: string; className: string }> = {
   ashby: { label: "Ashby", className: "bg-[#483fad]/12 text-[#483fad] dark:bg-[#8b84e0]/20 dark:text-[#c4bff5]" },
   lever: { label: "Lever", className: "bg-[#2a7a72]/12 text-[#2a7a72] dark:bg-[#5fb8ae]/20 dark:text-[#9fd8d1]" },
   linkedin: { label: "LinkedIn", className: "bg-[#0a66c2]/12 text-[#0a66c2] dark:bg-[#4d9be6]/20 dark:text-[#a9cdf2]" },
+  paraform: { label: "Paraform", className: "bg-[#1f1f1f]/10 text-[#1f1f1f] dark:bg-white/15 dark:text-white/85" },
   email: { label: "Email alert", className: TONE_BADGE.muted },
 };
 

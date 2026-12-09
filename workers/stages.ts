@@ -14,6 +14,7 @@ import { appMailer, JOBRX_FROM } from "@/server/integrations/email/app-mail";
 import type { SendEmail } from "@/server/integrations/email/smtp";
 import { readInbox, type InboxConfig, type InboxMail } from "@/server/integrations/email/inbox";
 import { readForwarded } from "@/server/modules/inbound/inbound.service";
+import { importParaformList, recheckParaformLists } from "@/server/modules/discovery/paraform-lists";
 import { recordEgress, recordStatementTimeouts, watchSafely } from "@/server/modules/alerts/alerts.service";
 
 /** One stage: what it does for one user, and the variables it needs (any one of them). */
@@ -70,7 +71,11 @@ export const trackEmail: Stage = {
       const [forwarded, own] = await Promise.all([readForwarded(db, userId, since), imap ? readInbox(imap, since) : []]);
       return [...forwarded, ...own].sort((a, b) => a.receivedAt.getTime() - b.receivedAt.getTime());
     };
-    return runTrackEmail({ db, userId, readMail, call: process.env.ANTHROPIC_API_KEY ? createClaudeCaller() : undefined, log });
+    return runTrackEmail({
+      db, userId, readMail, call: process.env.ANTHROPIC_API_KEY ? createClaudeCaller() : undefined, log,
+      importList: async (listId, subject) => (await importParaformList(db, userId, listId, { subject, log })).inserted,
+      recheckLists: () => recheckParaformLists(db, userId, { log }),
+    });
   },
 };
 

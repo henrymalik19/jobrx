@@ -5,6 +5,7 @@
 import { z } from "zod";
 import { fetchJson, fetchText, type FetchOptions } from "./http";
 import { leverDescriptionHtml, leverPosting, parseLeverForm } from "./lever-form";
+import { fetchParaformForm } from "./paraform";
 import type { BoardAts } from "./boards";
 
 /** How a question is answered on the form. */
@@ -32,8 +33,8 @@ export type FormQuestion = {
 /** A posting's application form plus the raw posting HTML (checked for AI rules and hidden text). */
 export type ApplicationForm = { questions: FormQuestion[]; descriptionHtml: string | null };
 
-/** ATSs whose forms we can read. */
-export const FORM_ATS = ["greenhouse", "ashby", "lever"] as const satisfies readonly BoardAts[];
+/** Sites whose forms we can read: the boards', and Paraform's (a recruiter's list). */
+export const FORM_ATS = ["greenhouse", "ashby", "lever", "paraform"] as const satisfies readonly (BoardAts | "paraform")[];
 
 const greenhouseJob = z.object({
   content: z.string().nullish(),
@@ -250,6 +251,9 @@ export async function fetchApplicationForm(
       ]);
       return parseLeverForm(html, posting ? leverDescriptionHtml(posting) : null);
     }
+    case "paraform":
+      // A role on a recruiter's list: its questions come with the role (no board token).
+      return fetchParaformForm(externalId, opts);
     default:
       return null;
   }

@@ -11,6 +11,7 @@ import { forgetForwarded, isOwnMail, readForwarded } from "@/server/modules/inbo
 import { applicationHref, notify, type NotificationKind } from "@/server/modules/notifications/in-app";
 import { getApplication, listApplications, listTransitions, transition, type AppStatus } from "@/server/modules/applications/applications.service";
 import { finishRun, startRun } from "@/server/modules/runs/runs.service";
+import { paraformListIds } from "@/server/integrations/ats/paraform";
 import { getMonthlySpend, recordUsage } from "@/server/modules/usage/usage.service";
 import { catalogText } from "@/server/modules/questions/questions.repository";
 
@@ -66,6 +67,13 @@ export type TrackDeps = {
   readMail?: (since: Date) => Promise<InboxMail[]>;
   now?: () => Date;
   log?: (line: string) => void;
+  /**
+   * Imports a recruiter's Paraform list an email links to (its roles become jobs); without it the links are
+   * left alone. Returns how many roles were new.
+   */
+  importList?: (listId: string, subject: string) => Promise<number>;
+  /** Reads your lists again for roles added since (every few hours); returns how many were new. */
+  recheckLists?: () => Promise<number>;
 };
 
 /** What one run did. */
@@ -81,6 +89,8 @@ export type TrackCounts = {
   forgotten?: number;
   /** Recent emails the rules once read wrongly or couldn't place, corrected. */
   rechecked?: number;
+  /** Roles from recruiters' Paraform lists saved as new jobs. */
+  recruiter_roles?: number;
 };
 
 /**
@@ -228,6 +238,12 @@ export async function runTrackEmail(deps: TrackDeps): Promise<{ counts: TrackCou
       log(`track_email: recheck failed: ${err instanceof Error ? err.message : String(err)}`);
       return 0;
     });
+    if (deps.recheckLists) {
+      counts.recruiter_roles = await deps.recheckLists().catch((err) => {
+        log(`track_email: couldn't read recruiters' lists again: ${err instanceof Error ? err.message : String(err)}`);
+        return 0;
+      });
+    }
     let spent = budget.spent;
     const handled = new Set<string>();
 
@@ -236,6 +252,15 @@ export async function runTrackEmail(deps: TrackDeps): Promise<{ counts: TrackCou
       handled.add(mail.messageId);
       // Jobrx's own mail (the digest, a verification link, the forwarding test).
       if (isOwnMail(mail)) continue;
+      // A recruiter's Paraform list: its roles become jobs (the email itself is sorted like any other).
+      for (const listId of deps.importList ? paraformListIds(mail.text) : []) {
+        try {
+          counts.recruiter_roles = (counts.recruiter_roles ?? 0) + (await deps.importList!(listId, mail.subject));
+          log(`track_email: imported the Paraform list in "${mail.subject}"`);
+        } catch (err) {
+          log(`track_email: couldn't import the Paraform list in "${mail.subject}": ${err instanceof Error ? err.message : String(err)}`);
+        }
+      }
       const match = matchEmail(mail, tracked);
       // Only a code or a job board's alert is sorted by its sender or subject alone. Everything else is read by
       // Claude: a receipt and a no can thank you in the same words, and a misread files mail in the wrong place

@@ -19,12 +19,14 @@ import {
 import { asPickerDate, buildFillPlan, changedFields, sameText, type FillStep } from "./fill-plan";
 import { listFieldMappings, recordFieldOutcome, type FieldAnswer, type FieldMapping } from "./field-mapping";
 import { usesLinkedInResume } from "./linkedin-resume";
+import { paraformRoleUrl } from "@/server/integrations/ats/paraform";
+import { listForRole } from "@/server/modules/discovery/paraform-lists";
 import { getApplicationResume } from "@/server/modules/resumes/resumes.repository";
 import { applicationHref, notify } from "@/server/modules/notifications/in-app";
 import { LIMIT_CAUSE, LIMIT_MESSAGE, recordLimitReached } from "@/server/modules/companies/apply-limits";
 
 /** ATSs the runner can fill (by field name). */
-export const APPLY_ATS = ["greenhouse", "ashby", "lever", "linkedin"] as const;
+export const APPLY_ATS = ["greenhouse", "ashby", "lever", "linkedin", "paraform"] as const;
 /** The most questions asked of Claude at once (the app's map-fields limit). */
 const MAP_BATCH = 40;
 /** The most pages a form in pages (LinkedIn Easy Apply) is followed through. */
@@ -225,6 +227,12 @@ export function formUrl(job: ApplyJob["job"]): string | null {
     return `https://jobs.ashbyhq.com/${encodeURIComponent(job.board_token)}/${encodeURIComponent(job.external_id)}/application`;
   }
   return null;
+}
+
+/** A Paraform role's page on the list it came to you on, or null when it isn't on one of your lists. */
+async function paraformFormUrl(db: Db, userId: string, roleId: string): Promise<string | null> {
+  const listId = await listForRole(db, userId, roleId);
+  return listId ? paraformRoleUrl(listId, roleId) : null;
 }
 
 /** Hands an application back to the user as Apply yourself, with the reason. */
@@ -708,8 +716,11 @@ async function askInApp(deps: ApplyDeps, app: ApplyJob, walk: Awaited<ReturnType
 async function run(deps: ApplyDeps, app: ApplyJob): Promise<ApplyOutcome> {
   const { db, userId, driver, log } = deps;
   const where = `${app.job.title} at ${app.job.company_name}`;
-  const url = formUrl(app.job);
-  if (!url) return handBack(deps, app, `The runner can't fill ${app.job.source} forms yet.`);
+  // A Paraform role's application is on the list the recruiter sent you, so its address is yours alone.
+  const url = app.job.source === "paraform" ? await paraformFormUrl(db, userId, app.job.external_id) : formUrl(app.job);
+  if (!url) {
+    return handBack(deps, app, app.job.source === "paraform" ? "This role isn't on any recruiter's list you were sent." : `The runner can't fill ${app.job.source} forms yet.`);
+  }
 
   const plan = buildFillPlan(app.questions);
   const known = new Set(plan.steps.map((s) => s.fieldName));

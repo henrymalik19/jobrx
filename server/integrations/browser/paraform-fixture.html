@@ -1,0 +1,63 @@
+<!doctype html>
+<!-- Built like a Paraform role page on a recruiter's list (December 2026): Interested opens the application in a
+     Radix dialog with the resume (PDF upload) and each question as a tiptap (ProseMirror) rich-text box under a
+     label.tiptap-question. Update sends it, closes the dialog, and the banner counts every part done. -->
+<html>
+  <head><meta charset="utf-8" /><title>Full-Stack Product Engineer at Confidential search</title></head>
+  <body>
+    <main>
+      <div id="banner"><span>Fill out the following questions and upload your resume to fast track your application to the hiring team.</span></div>
+      <button type="button" id="interested">Interested</button>
+      <h1>Full-Stack Product Engineer</h1>
+    </main>
+    <div role="dialog" id="dlg" aria-modal="true" aria-labelledby="dlg-title" data-state="closed" hidden>
+      <h2 id="dlg-title">Role application questions</h2>
+      <div>
+        <div>Resume <span aria-hidden="true">*</span></div>
+        <div>Hiring managers prefer resumes not generated from LinkedIn</div>
+        <div role="presentation"><div id="file-name">Current Resume</div><input type="file" accept="application/pdf" /></div>
+      </div>
+      <div>
+        <div class="flex"><label class="tiptap-question">Tell me about the largest product feature or area you’ve owned end to end. *</label></div>
+        <div class="editor">
+          <div role="toolbar"><button type="button" aria-label="Bold">B</button></div>
+          <div contenteditable="true" role="textbox" class="tiptap ProseMirror"><p><br /></p></div>
+        </div>
+      </div>
+      <div>
+        <div class="flex"><label class="tiptap-question">How do you currently use AI coding agents in your day-to-day work? *</label></div>
+        <div class="editor">
+          <div role="toolbar"><button type="button" aria-label="Bold">B</button></div>
+          <div contenteditable="true" role="textbox" class="tiptap ProseMirror"><p><br /></p></div>
+        </div>
+      </div>
+      <div>
+        <div class="flex"><label class="tiptap-question">Are you a US citizen currently living in the continental US? *</label></div>
+        <div class="editor">
+          <div role="toolbar"><button type="button" aria-label="Bold">B</button></div>
+          <div contenteditable="true" role="textbox" class="tiptap ProseMirror"><p><br /></p></div>
+        </div>
+      </div>
+      <button type="button" id="cancel">Cancel</button>
+      <button type="button" id="update">Update</button>
+    </div>
+    <script>
+      const dlg = document.getElementById("dlg");
+      const show = (open) => { dlg.hidden = !open; dlg.dataset.state = open ? "open" : "closed"; };
+      document.getElementById("interested").addEventListener("click", (e) => {
+        e.target.textContent = "Update answers";
+        document.getElementById("banner").innerHTML = "<b>Marked interested</b> <span>1/4 completed</span>";
+        show(true);
+      });
+      document.querySelector("input[type=file]").addEventListener("change", (e) => {
+        document.getElementById("file-name").textContent = e.target.files[0]?.name ?? "Current Resume";
+      });
+      document.getElementById("cancel").addEventListener("click", () => show(false));
+      document.getElementById("update").addEventListener("click", () => {
+        const answered = [...dlg.querySelectorAll("[contenteditable]")].filter((ed) => ed.innerText.trim()).length;
+        document.getElementById("banner").innerHTML = `<b>Marked interested</b> <span>${answered + 1}/4 completed</span>`;
+        show(false);
+      });
+    </script>
+  </body>
+</html>

@@ -122,7 +122,7 @@ async function PublicPageSetting() {
   );
 }
 
-const ATS_LABEL: Record<string, string> = { greenhouse: "Greenhouse", ashby: "Ashby", lever: "Lever", linkedin: "LinkedIn" };
+const ATS_LABEL: Record<string, string> = { greenhouse: "Greenhouse", ashby: "Ashby", lever: "Lever", linkedin: "LinkedIn", paraform: "Paraform" };
 /** Job sites the runner can't fill yet, listed so it's clear what's covered. */
 const COMING: string[] = [];
 

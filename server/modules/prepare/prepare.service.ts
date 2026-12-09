@@ -30,6 +30,7 @@ import { failInterruptedRuns, finishRun, startRun } from "@/server/modules/runs/
 import { getUserSetting } from "@/server/modules/settings/settings.service";
 import { getApplicationResume, resumeOutdated, saveApplicationResume, tailorResume } from "@/server/modules/resumes/resumes.service";
 import { skipsTailoring, usesLinkedInResume } from "@/server/modules/apply/linkedin-resume";
+import { wantedJobIds } from "@/server/modules/discovery/paraform-lists";
 import type { PromptLesson } from "@/server/modules/matching/scoring-prompt";
 import { getMonthlySpend, recordUsage } from "@/server/modules/usage/usage.service";
 import { BatchPending, type Batcher } from "@/server/modules/usage/llm-batches";
@@ -66,6 +67,7 @@ import {
   setPrepareError,
   jobDescription,
   listPrepareCandidates,
+  listWantedCandidates,
   type NewQuestion,
   type PrepareCandidate,
 } from "./prepare.repository";
@@ -108,6 +110,8 @@ export type PrepareDeps = {
   now?: () => Date;
   /** Only consider these jobs (tests). */
   onlyJobIds?: string[];
+  /** Jobs prepared whatever their score (a recruiter's roles, ones you added); defaults to your Paraform lists' wanted roles. */
+  wantedJobIds?: (db: Db, userId: string) => Promise<string[]>;
   /** Prepare at most this many (below the daily cap), e.g. for a trial run. */
   limit?: number;
   log?: (line: string) => void;
@@ -607,6 +611,10 @@ export async function runPrepare(deps: PrepareDeps): Promise<{ runId: string; co
     const revived = await reviveAfterLimit(db, userId, atLimit);
     if (revived) log(`${revived} application(s) skipped for a company's limit can go ahead again`);
     let candidates = await listPrepareCandidates(db, userId, ctx.criteria.threshold, deps.onlyJobIds ? 500 : room + 50, atLimit);
+    // Roles a recruiter sent (or you added) come first, whatever their score; a company's limit still applies.
+    const wanted = (await listWantedCandidates(db, userId, await (deps.wantedJobIds ?? wantedJobIds)(db, userId)))
+      .filter((w) => !atLimit.has(w.job.company_id ?? "") && !candidates.some((c) => c.job.id === w.job.id));
+    candidates = [...wanted, ...candidates];
     if (deps.onlyJobIds) {
       const only = new Set(deps.onlyJobIds);
       candidates = candidates.filter((c) => only.has(c.job.id));

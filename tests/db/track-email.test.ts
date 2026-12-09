@@ -275,4 +275,27 @@ describe("rechecking recent emails", () => {
     // The job board's alert is sorted by its sender, without asking Claude.
     expect(asked.some((u) => u.includes("9 more jobs"))).toBe(false);
   });
+
+  it("imports a recruiter's Paraform list an email links to, once, and still sorts the email", async () => {
+    const recruiter = mail("pf", "A role that looks close", "Hi, a role came up: https://www.paraform.com/lists/cmxlist00000000000000000a Click Interested.", { fromAddress: "marc@agency.test" });
+    const imported: [string, string][] = [];
+    const importList = async (listId: string, subject: string) => {
+      imported.push([listId, subject]);
+      return 2;
+    };
+    let rechecked = 0;
+    const recheckLists = async () => {
+      rechecked++;
+      return 0;
+    };
+    const { counts } = await runTrackEmail({ ...deps(), readMail: async () => [recruiter], importList, recheckLists });
+    expect(imported).toEqual([["cmxlist00000000000000000a", "A role that looks close"]]);
+    expect(counts.recruiter_roles).toBe(2);
+    expect(rechecked).toBe(1);
+    const { data } = await db.from("emails").select("id").eq("message_id", `<${tag}-pf@mail.test>`);
+    expect(data).toHaveLength(1);
+    // Read again: not imported twice.
+    await runTrackEmail({ ...deps(), readMail: async () => [recruiter], importList, recheckLists });
+    expect(imported).toHaveLength(1);
+  });
 });

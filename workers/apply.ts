@@ -24,6 +24,7 @@ import { ashbyDriver } from "@/server/integrations/browser/ashby-driver";
 import { greenhouseDriver } from "@/server/integrations/browser/greenhouse-driver";
 import { leverDriver } from "@/server/integrations/browser/lever-driver";
 import { linkedinDriver } from "@/server/integrations/browser/linkedin-driver";
+import { paraformDriver } from "@/server/integrations/browser/paraform-driver";
 import { linkedinBlocked, searchLinkedIn, searchWindowHours } from "@/server/integrations/browser/linkedin-search";
 import { getJobFilter, getMatchCriteria } from "@/server/modules/criteria/criteria.service";
 import { claimLinkedInSearch, lastLinkedInSearch, LINKEDIN_SEARCH_MS, searchDue, setLinkedInSearch } from "@/server/modules/discovery/linkedin-search-turn";
@@ -653,6 +654,7 @@ async function main() {
       const driver = app.job.source === "ashby" ? ashbyDriver(tab)
         : app.job.source === "lever" ? leverDriver(tab)
         : app.job.source === "linkedin" ? linkedinDriver(tab)
+        : app.job.source === "paraform" ? paraformDriver(tab)
         : greenhouseDriver(tab);
       const record = await recordRun(path.join(DATA, "apply-debug"), app.id, tab, driver);
       const both = (line: string) => {

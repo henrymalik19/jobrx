@@ -60,6 +60,29 @@ export async function listPrepareCandidates(db: Db, userId: string, minScore: nu
     });
 }
 
+/**
+ * Wanted jobs (a role a recruiter sent you, or one you added) still without an application, whatever their
+ * score: scored ones, and ones your filters ruled out. Matching has to have seen them first.
+ */
+export async function listWantedCandidates(db: Db, userId: string, jobIds: readonly string[]): Promise<PrepareCandidate[]> {
+  if (jobIds.length === 0) return [];
+  const res = await db
+    .from("matches")
+    .select("id, score, applications(id), jobs!inner(id, title, company_name, company_id, source, external_id, location, closed_at, companies!inner(board_token))")
+    .eq("user_id", userId)
+    .in("status", ["scored", "filtered"])
+    .in("job_id", [...jobIds])
+    .is("jobs.closed_at", null);
+  if (res.error) unwrap(res, "list wanted candidates");
+  type JobEmbed = Omit<PrepareCandidate["job"], "board_token"> & { companies: { board_token: string } };
+  return (res.data ?? [])
+    .filter((r) => r.applications == null || (Array.isArray(r.applications) && r.applications.length === 0))
+    .map((r) => {
+      const { companies, ...rest } = r.jobs as unknown as JobEmbed;
+      return { matchId: r.id, score: r.score ?? 0, job: { ...rest, description_md: null, board_token: companies.board_token } };
+    });
+}
+
 /** A job's description (markdown), read for the one job being prepared. */
 export async function jobDescription(db: Db, jobId: string): Promise<string | null> {
   return unwrap(await db.from("jobs").select("description_md").eq("id", jobId).maybeSingle(), "read job description")?.description_md ?? null;

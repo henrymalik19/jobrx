@@ -53,7 +53,7 @@ export const linkedinJobSchema = z
 export type LinkedInJob = z.infer<typeof linkedinJobSchema>;
 
 /** A company by name (or another name it goes by); added without a board when there's none. */
-async function companyFor(db: Db, name: string): Promise<{ id: string; name: string }> {
+export async function companyFor(db: Db, name: string): Promise<{ id: string; name: string }> {
   const pattern = name.replace(/[\\%_]/g, (c) => `\\${c}`);
   const found = unwrap(await db.from("companies").select("id, name").ilike("name", pattern).order("created_at").limit(1), "find company");
   if (found[0]) return found[0];

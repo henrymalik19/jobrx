@@ -15,6 +15,8 @@ import { LiveRefresh } from "../../_components/live-refresh";
 import { SiteBadge } from "../../_components/site-badge";
 import { TONE_BADGE } from "../../_components/status";
 import { LinkEmail, type LinkTarget } from "./link-email";
+import { Recruiters } from "./recruiters";
+import { listOutreach } from "@/server/modules/discovery/paraform-lists";
 import { QuickDecide } from "./quick-decide";
 import { laneHref, splitLanes, TABS, type TabId } from "./lanes";
 import { TableSkeleton } from "../../_components/skeletons";
@@ -164,12 +166,17 @@ function UnmatchedEmails({ emails, unsorted, apps, now }: { emails: UnmatchedEma
 
 async function Todo({ searchParams }: { searchParams: SearchParams }) {
   const { db, owner } = await ownerContext();
-  const [found, params, emails, applied] = await Promise.all([
+  const [found, params, emails, applied, recruiterLists] = await Promise.all([
     listApplications(db, owner.id, TABS.flatMap((t) => t.statuses)),
     searchParams,
     listUnmatchedEmails(db, owner.id),
     listApplications(db, owner.id, ["approved", "manual", "submitted", "confirmed", "responded", "interviewing", "offer"]),
+    listOutreach(db, owner.id),
   ]);
+  // Roles recruiters sent that wait on you: not prepared yet, to approve, or with questions for you.
+  const recruiterWaiting = recruiterLists
+    .flatMap((l) => l.roles)
+    .filter((r) => !r.application || ["queued", "needs_input"].includes(r.application.status) || (r.application.status === "manual" && r.application.applyNote == null)).length;
   // One in Missing answers with nothing left to answer moves on now, so it isn't listed as waiting on you.
   const moved = await settleAnswered(db, catalogClient(), owner.id, found).catch(() => [] as string[]);
   const listed = moved.length ? await listApplications(db, owner.id, TABS.flatMap((t) => t.statuses)) : found;
@@ -183,7 +190,9 @@ async function Todo({ searchParams }: { searchParams: SearchParams }) {
   const byTab = splitLanes(listed);
   // Without a tab in the URL, open the first lane that has something in it.
   const asked = TABS.find((t) => t.id === one(params.tab));
-  const showEmails = one(params.tab) === "emails" || (!asked && TABS.every((t) => byTab[t.id].length === 0) && waiting > 0);
+  const showRecruiters = one(params.tab) === "recruiters";
+  const showEmails = !showRecruiters && (one(params.tab) === "emails" || (!asked && TABS.every((t) => byTab[t.id].length === 0) && waiting > 0));
+  const special = showRecruiters ? "recruiters" : showEmails ? "emails" : null;
   const current = asked ?? TABS.find((t) => byTab[t.id].length > 0) ?? TABS[0];
   const rows = byTab[current.id];
   const now = new Date();
@@ -191,13 +200,20 @@ async function Todo({ searchParams }: { searchParams: SearchParams }) {
   const sections = [
     ...TABS.map((t) => ({ href: `/app/todo?tab=${t.id}`, label: t.label, count: byTab[t.id].length })),
     { href: "/app/todo?tab=emails", label: "Unmatched emails", count: waiting },
+    // Only once a recruiter has sent a list.
+    ...(recruiterLists.length ? [{ href: "/app/todo?tab=recruiters", label: "From recruiters", count: recruiterWaiting }] : []),
   ];
+  const tabClass = (on: boolean) =>
+    cn(
+      "shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground",
+      on && "bg-background text-foreground shadow-sm",
+    );
   return (
     <>
       {/* A phone has a list to pick from; the tabs would run off its screen. */}
       <SectionPicker
         sections={sections}
-        current={showEmails ? "/app/todo?tab=emails" : `/app/todo?tab=${current.id}`}
+        current={special ? `/app/todo?tab=${special}` : `/app/todo?tab=${current.id}`}
         label="To do lanes"
         className="md:hidden"
       />
@@ -206,11 +222,8 @@ async function Todo({ searchParams }: { searchParams: SearchParams }) {
           <Link
             key={t.id}
             href={`/app/todo?tab=${t.id}`}
-            aria-current={!showEmails && current.id === t.id ? "page" : undefined}
-            className={cn(
-              "shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground",
-              !showEmails && current.id === t.id && "bg-background text-foreground shadow-sm",
-            )}
+            aria-current={!special && current.id === t.id ? "page" : undefined}
+            className={tabClass(!special && current.id === t.id)}
           >
             {t.label}
             <span className="ml-1.5 text-xs tabular-nums text-muted-foreground">{byTab[t.id].length}</span>
@@ -219,17 +232,20 @@ async function Todo({ searchParams }: { searchParams: SearchParams }) {
         <Link
           href="/app/todo?tab=emails"
           aria-current={showEmails ? "page" : undefined}
-          className={cn(
-            "shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground",
-            showEmails && "bg-background text-foreground shadow-sm",
-          )}
+          className={tabClass(showEmails)}
         >
           Unmatched emails
           <span className="ml-1.5 text-xs tabular-nums text-muted-foreground">{waiting}</span>
         </Link>
+        {recruiterLists.length > 0 && (
+          <Link href="/app/todo?tab=recruiters" aria-current={showRecruiters ? "page" : undefined} className={tabClass(showRecruiters)}>
+            From recruiters
+            <span className="ml-1.5 text-xs tabular-nums text-muted-foreground">{recruiterWaiting}</span>
+          </Link>
+        )}
       </nav>
 
-      {showEmails ? <UnmatchedEmails emails={emails} unsorted={unsorted} apps={applied} now={now} /> : (
+      {showRecruiters ? <Recruiters lists={recruiterLists} now={now} /> : showEmails ? <UnmatchedEmails emails={emails} unsorted={unsorted} apps={applied} now={now} /> : (
 
       <Card className={scrollingTable.card}>
         <CardHeader>
@@ -291,7 +307,7 @@ export default function TodoPage({ searchParams }: { searchParams: SearchParams 
     <main className="flex flex-col gap-6 md:h-full">
       <LiveRefresh />
       <h1 className="text-2xl font-semibold tracking-tight">To do</h1>
-      <Suspense fallback={<TableSkeleton tabs={3} />}>
+      <Suspense fallback={<TableSkeleton tabs={4} />}>
         <Todo searchParams={searchParams} />
       </Suspense>
     </main>

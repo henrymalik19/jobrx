@@ -50,6 +50,7 @@ function Filters({ filters }: { filters: JobFilters }) {
         <NativeSelectOption value="ashby">Ashby</NativeSelectOption>
         <NativeSelectOption value="lever">Lever</NativeSelectOption>
         <NativeSelectOption value="linkedin">LinkedIn</NativeSelectOption>
+        <NativeSelectOption value="paraform">Paraform</NativeSelectOption>
       </NativeSelect>
       <NativeSelect name="posted" defaultValue={filters.posted} aria-label="Posted within">
         <NativeSelectOption value="7">Posted in last 7 days</NativeSelectOption>

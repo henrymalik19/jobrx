@@ -7,6 +7,7 @@ import { ValidationError } from "@/server/core/errors";
 import { approveApplication, IllegalTransitionError, skipApplication } from "@/server/modules/applications/applications.service";
 import type { EmailKind } from "@/server/modules/tracking/classify";
 import { dismissEmail, linkEmail } from "@/server/modules/tracking/tracking.service";
+import { setRoleChoice } from "@/server/modules/discovery/paraform-lists";
 
 /** Links an email to an application (saying what it is, for an unsorted one) and moves it; returns an error message or null. */
 export async function linkEmailAction(emailId: string, applicationId: string, kind?: EmailKind): Promise<string | null> {
@@ -53,6 +54,19 @@ export async function quickSkipAction(applicationId: string): Promise<string | n
   } catch (err) {
     if (err instanceof ValidationError) return err.message;
     if (err instanceof IllegalTransitionError) return "It can't be skipped from where it is now.";
+    throw err;
+  }
+  refresh();
+  return null;
+}
+
+/** Adds a role from a recruiter's list (prepare makes its application) or marks it Not for me; returns an error message or null. */
+export async function recruiterRoleAction(roleId: string, choice: "add" | "dismiss"): Promise<string | null> {
+  const { db, owner } = await ownerContext();
+  try {
+    await setRoleChoice(db, owner.id, roleId, choice);
+  } catch (err) {
+    if (err instanceof ValidationError) return err.message;
     throw err;
   }
   refresh();
