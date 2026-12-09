@@ -65,8 +65,17 @@ export const DB_WARN_SHARE = 0.8;
  * workers are counted, and the web app and runners use some of the 5 GB too.
  */
 export const EGRESS_WARN_SHARE = 0.7;
-/** Statement timeouts in a day before it's a problem. */
+/** Separate stalls (see {@link timeoutStalls}) in a day before statement timeouts are a problem. */
 export const TIMEOUTS = 3;
+
+/**
+ * How many separate stalls the timeouts were: ones within a minute of each other count once. A page's parallel
+ * reads all time out together when the database stalls, which is one blip, not several slow queries.
+ */
+export function timeoutStalls(timeouts: { created_at: string }[]): number {
+  const times = timeouts.map((t) => new Date(t.created_at).getTime()).sort((a, b) => a - b);
+  return times.filter((t, i) => i === 0 || t - times[i - 1] > 60_000).length;
+}
 
 /**
  * Whether a run's error came from the Claude API (the SDK's error types, a refused or exhausted account, or no
@@ -132,9 +141,10 @@ export function findProblems(s: Snapshot): Problem[] {
     });
   }
 
-  if (s.timeouts.length >= TIMEOUTS) {
+  const stalls = timeoutStalls(s.timeouts);
+  if (stalls >= TIMEOUTS) {
     const ops = [...new Set(s.timeouts.map((t) => t.detail ?? "unknown"))].slice(0, 5).join(", ");
-    problems.push({ key: "db:timeouts", summary: `${s.timeouts.length} queries hit the statement timeout in the last day (${ops}).` });
+    problems.push({ key: "db:timeouts", summary: `${s.timeouts.length} queries hit the statement timeout in the last day, at ${stalls} separate times (${ops}).` });
   }
   return problems;
 }

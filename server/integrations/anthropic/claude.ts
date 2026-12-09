@@ -74,14 +74,18 @@ export function messageJson(message: Anthropic.Message): { json: unknown } | { e
  */
 export function createClaudeCaller(model: string = SCORING_MODEL, client: Anthropic = new Anthropic()): StructuredCall {
   return async function call<T>(request: StructuredRequest<T>) {
-    const response = await client.messages.parse(structuredParams(model, request));
-    const usage: TokenUsage = response.usage;
-    const failed = (error: string): StructuredResult<T> => ({ output: null, model, usage, error });
-    if (response.stop_reason === "refusal") {
-      return failed(`refused (${response.stop_details?.category ?? "no category"})`);
-    }
-    if (response.stop_reason === "max_tokens") return failed("hit max_tokens");
-    const output = response.parsed_output as T | null;
-    return output == null ? failed("output did not match the schema") : { output, model, usage };
+    // Not `messages.parse`: it throws on a reply that isn't JSON (one cut off at max_tokens), losing the usage
+    // and failing the caller's whole run instead of this one item.
+    const response = await client.messages.create(structuredParams(model, request));
+    return readStructured(response, request.schema, model);
   };
+}
+
+/** A finished structured-output message as a {@link StructuredResult}: its JSON checked against `schema`, or why not. */
+export function readStructured<T>(message: Anthropic.Message, schema: z.ZodType<T>, model: string): StructuredResult<T> {
+  const usage: TokenUsage = message.usage;
+  const read = messageJson(message);
+  if ("error" in read) return { output: null, model, usage, error: read.error };
+  const parsed = schema.safeParse(read.json);
+  return parsed.success ? { output: parsed.data, model, usage } : { output: null, model, usage, error: "output did not match the schema" };
 }

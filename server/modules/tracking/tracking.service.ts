@@ -254,7 +254,7 @@ export async function runTrackEmail(deps: TrackDeps): Promise<{ counts: TrackCou
           continue;
         } else {
           const prompt = buildClassifyPrompt(mail, match.app?.company ?? null);
-          const res = await deps.call({ ...prompt, schema: emailKindSchema, maxTokens: 400, effort: "low" });
+          const res = await deps.call({ ...prompt, schema: emailKindSchema, maxTokens: 1500, effort: "low" });
           const cost = await recordUsage(db, userId, { purpose: "track_email", model: res.model, usage: res.usage });
           spent += cost;
           counts.cost_usd += cost;

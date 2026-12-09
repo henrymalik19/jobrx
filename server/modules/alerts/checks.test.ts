@@ -76,12 +76,13 @@ describe("findProblems", () => {
     expect(keys({ ...healthy(), egressByDay: week })).toEqual(["supabase:egress"]);
   });
 
-  it("flags three statement timeouts in a day", () => {
+  it("flags statement timeouts at three separate times in a day; a burst from one page counts once", () => {
     const t = { detail: "list companies", created_at: minutesAgo(30) };
-    expect(keys({ ...healthy(), timeouts: [t, t] })).toEqual([]);
-    const problems = findProblems({ ...healthy(), timeouts: [t, t, { detail: "list runs", created_at: minutesAgo(5) }] });
+    // One page's four parallel reads, all cancelled in the same stall.
+    expect(keys({ ...healthy(), timeouts: [t, t, t, t] })).toEqual([]);
+    const problems = findProblems({ ...healthy(), timeouts: [t, t, { detail: "list runs", created_at: minutesAgo(5) }, { detail: "list runs", created_at: minutesAgo(90) }] });
     expect(problems.map((p) => p.key)).toEqual(["db:timeouts"]);
-    expect(problems[0].summary).toContain("list companies, list runs");
+    expect(problems[0].summary).toContain("4 queries hit the statement timeout in the last day, at 3 separate times (list companies, list runs)");
   });
 });
 

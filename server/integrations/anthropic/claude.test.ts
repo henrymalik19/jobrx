@@ -2,7 +2,7 @@ import type Anthropic from "@anthropic-ai/sdk";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { estimateBatchCost } from "@/server/modules/usage/llm-batches";
-import { messageJson, structuredParams } from "./claude";
+import { messageJson, readStructured, structuredParams } from "./claude";
 
 const message = (text: string, stop_reason: Anthropic.Message["stop_reason"] = "end_turn") =>
   ({ content: [{ type: "text", text }], stop_reason, stop_details: null }) as unknown as Anthropic.Message;
@@ -33,5 +33,18 @@ describe("estimateBatchCost", () => {
     const params = structuredParams("claude-sonnet-5-5", { system: "x".repeat(3000), user: "y".repeat(3000), schema: z.object({}), maxTokens: 8000 });
     // 2,000 input tokens × $2 + 8,000 output × $10, per million, halved
     expect(estimateBatchCost("claude-sonnet-5-5", params)).toBeCloseTo((2000 * 2 + 8000 * 10) / 1e6 / 2, 6);
+  });
+});
+
+describe("readStructured", () => {
+  const schema = z.object({ kind: z.enum(["a", "b"]) });
+  const read = (text: string, stop?: Anthropic.Message["stop_reason"]) =>
+    readStructured({ ...message(text, stop), usage: { input_tokens: 1, output_tokens: 2 } } as unknown as Anthropic.Message, schema, "m");
+
+  it("returns the output, or why there is none, without throwing (usage kept either way)", () => {
+    expect(read('{"kind":"a"}').output).toEqual({ kind: "a" });
+    expect(read('{"kind":"a","reason":"cut', "max_tokens")).toMatchObject({ output: null, error: "hit max_tokens", usage: { output_tokens: 2 } });
+    expect(read('{"kind":"a","reason":"cut')).toMatchObject({ output: null, error: "output was not JSON" });
+    expect(read('{"kind":"c"}')).toMatchObject({ output: null, error: "output did not match the schema" });
   });
 });
