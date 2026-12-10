@@ -45,3 +45,29 @@ test("Resend's webhook refuses an unsigned call and drops mail for nobody", asyn
   expect(res.status()).toBe(200);
   expect(await res.json()).toEqual({ kept: 0 });
 });
+
+test("gives the filters for your mail provider: a Gmail file to import, a Sieve script, rules", async ({ page }) => {
+  await page.goto("/app/settings");
+  const card = page.locator("[data-slot=card]").filter({ hasText: "Your forwarding address" });
+  const address = (await card.getByText(/^u-[a-z0-9]{10}@in\.jobrx\.ai$/).first().textContent())!;
+  const picker = card.getByRole("radiogroup", { name: "Mail provider" });
+
+  await picker.getByRole("radio", { name: "Gmail" }).click();
+  const download = page.waitForEvent("download");
+  await card.getByRole("button", { name: "Download Gmail filters" }).click();
+  const file = await download;
+  expect(file.suggestedFilename()).toBe("jobrx-filters.xml");
+  const xml = await (await file.createReadStream()).toArray().then((chunks) => Buffer.concat(chunks).toString());
+  expect(xml).toContain(`name='forwardTo' value='${address}'`);
+  expect(xml).toContain("inmail-hit-reply@linkedin.com");
+
+  await picker.getByRole("radio", { name: "Purelymail" }).click();
+  await expect(picker.getByRole("radio", { name: "Purelymail" })).toHaveAttribute("aria-checked", "true");
+  await expect(card.getByLabel("Sieve script")).toContainText(`redirect :copy "${address}";`);
+
+  await picker.getByRole("radio", { name: "iCloud" }).click();
+  await expect(card.getByLabel("Filters to add")).toContainText("inmail-hit-reply@linkedin.com");
+  await expect(card.getByLabel("Filters to add")).not.toContainText("paraform.com/lists");
+
+  await expect(card.getByLabel("What has arrived")).toContainText("Recruiters on LinkedIn:");
+});

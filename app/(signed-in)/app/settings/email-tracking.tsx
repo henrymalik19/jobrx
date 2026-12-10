@@ -1,5 +1,4 @@
 import Link from "next/link";
-import type { ReactNode } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { createServiceClient } from "@/server/db/service-client";
@@ -8,16 +7,8 @@ import { getApplicationEmail } from "@/server/modules/profile/application-email"
 import { ago } from "@/shared/format";
 import { serverEnv } from "@/shared/env";
 import { CopyAddress, SendTestButton } from "./forwarding";
-
-/** One way to set forwarding up, folded. */
-function Way({ title, children }: { title: string; children: ReactNode }) {
-  return (
-    <details className="rounded-lg border px-3 py-2">
-      <summary className="cursor-pointer text-sm font-medium">{title}</summary>
-      <ol className="mt-2 flex list-decimal flex-col gap-1.5 pl-5 text-sm text-muted-foreground">{children}</ol>
-    </details>
-  );
-}
+import { MailSetup } from "./mail-setup";
+import { detectProvider, gmailFilters, mailRules, mailSeen, sieveScript } from "@/server/modules/inbound/mail-setup";
 
 /**
  * Email tracking: the person's private forwarding address, how to forward their application email to it, and
@@ -26,10 +17,11 @@ function Way({ title, children }: { title: string; children: ReactNode }) {
 export async function EmailTrackingSetting({ userId }: { userId: string }) {
   // The service client for this user's own forwarding address, mail and verification links only.
   const admin = createServiceClient(serverEnv());
-  const [status, apply] = await Promise.all([forwardingStatus(admin, userId), getApplicationEmail(admin, userId)]);
+  const [status, apply, seen] = await Promise.all([forwardingStatus(admin, userId), getApplicationEmail(admin, userId), mailSeen(admin, userId)]);
+  const detected = await detectProvider(apply.email);
+  const rules = mailRules(apply.email);
   const now = new Date();
   const working = !!status.testArrivedAt || !!status.lastReceivedAt;
-  const plus = apply.email && apply.email.includes("+") ? apply.email : null;
 
   return (
     <Card>
@@ -79,32 +71,24 @@ export async function EmailTrackingSetting({ userId }: { userId: string }) {
           </div>
         )}
 
-        <div className="flex flex-col gap-2">
-          <Way title="A mailbox just for job hunting (forward everything)">
-            <li>In that mailbox&apos;s settings, forward all mail to your forwarding address above. Gmail: Settings, Forwarding and POP/IMAP, Add a forwarding address. Outlook.com: Settings, Mail, Forwarding.</li>
-            <li>Gmail sends a confirmation to Jobrx first; it shows up on this card to confirm.</li>
-            <li>Use that mailbox&apos;s address as your application email on Profile.</li>
-          </Way>
-          <Way title="A plus address on your Gmail (you+jobs@gmail.com)">
-            <li>
-              Use your address with <span className="font-mono">+jobs</span> before the @ as your application email on Profile
-              {plus ? ` (yours: ${plus})` : ""}. Mail to it still lands in your inbox.
-            </li>
-            <li>In Gmail: Settings, Forwarding and POP/IMAP, Add a forwarding address: your forwarding address above. Confirm it from this card when Gmail&apos;s confirmation arrives. Leave forwarding itself off.</li>
-            <li>Make a filter: To <span className="font-mono">{plus ?? "you+jobs@gmail.com"}</span>, then Forward it to your forwarding address. Only mail sent to the plus address is forwarded.</li>
-          </Way>
-          <Way title="Outlook.com or Microsoft 365">
-            <li>Outlook.com takes plus addresses too (you+jobs@outlook.com). Use one as your application email on Profile, or a mailbox just for job hunting.</li>
-            <li>Settings, Mail, Rules, Add new rule: when it&apos;s sent to that address, Forward to your forwarding address.</li>
-            <li>A work or school account may not allow forwarding outside it; use a personal address then.</li>
-          </Way>
-          <p className="text-xs text-muted-foreground">
-            A few application forms don&apos;t take a + in an email address; use your plain address there, and that application isn&apos;t
-            tracked. A recruiter writing to your plain address isn&apos;t tracked either: forward that one to your Jobrx address yourself.
-          </p>
-        </div>
+        <MailSetup
+          detected={detected}
+          rules={rules}
+          address={status.address}
+          gmailXml={gmailFilters(rules, status.address)}
+          sieve={sieveScript(rules, status.address)}
+          applicationEmail={apply.email}
+        />
 
         <div className="flex flex-col gap-1.5">
+          <p className="text-sm font-medium">Check it works</p>
+          <ul className="flex flex-col gap-0.5 text-sm" aria-label="What has arrived">
+            {([["Application mail", seen.application], ["Recruiters on LinkedIn", seen.linkedin], ["Paraform lists", seen.paraform]] as const).map(([label, at]) => (
+              <li key={label} className={at ? "" : "text-muted-foreground"}>
+                {label}: {at ? `last arrived ${ago(at, now)}` : "none yet"}
+              </li>
+            ))}
+          </ul>
           <SendTestButton disabled={!apply.verified} />
           <p className="text-sm text-muted-foreground">
             {status.testArrivedAt
