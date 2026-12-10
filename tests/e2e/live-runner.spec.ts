@@ -76,9 +76,8 @@ test("controls the runner from the page: pause, restart, and submit a waiting fo
   await expect(live.getByText(/Restarting once what's open is done/)).toBeVisible();
   expect((await control()).restart_at).toBeTruthy();
 
-  // Submit it asks once more, then asks the runner.
+  // Submit it asks the runner on the first click.
   await live.getByRole("button", { name: "Submit it" }).click();
-  await live.getByRole("button", { name: "Submit now" }).click();
   await expect(live.getByText("Submitting…")).toBeVisible();
   expect((await control()).forms?.[app.id]?.action).toBe("submit");
 });

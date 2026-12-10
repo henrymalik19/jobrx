@@ -90,10 +90,9 @@ function RunnerBar({ view, onView, now, downloadUrl }: { view: LiveView; onView:
   );
 }
 
-/** Submit it (asked once more) or Hand back, for a form filled and waiting for you; then what was asked. */
+/** Submit it or Hand back, for a form filled and waiting for you; then what was asked. */
 function FormControls({ form, view, onView, now }: { form: LiveView["forms"][number]; view: LiveView; onView: (v: LiveView) => void; now: number }) {
   const { pending, error, run } = useControl(onView);
-  const [confirm, setConfirm] = useState(false);
   const asked = view.asked[form.applicationId];
   if (form.step !== "waiting_for_you" || !view.running) return null;
   // Asked a moment ago and not done yet: the runner reads it within a few seconds.
@@ -103,24 +102,14 @@ function FormControls({ form, view, onView, now }: { form: LiveView["forms"][num
   }
   return (
     <div className="flex flex-col gap-1">
-      {confirm ? (
-        <div className="flex items-center gap-1.5">
-          <Button type="button" size="sm" disabled={pending} className="bg-success text-background hover:bg-success/85" onClick={() => run(() => formAction(form.applicationId, "submit"))}>
-            <Send /> Submit now
-          </Button>
-          <Button type="button" size="sm" variant="ghost" disabled={pending} onClick={() => setConfirm(false)}>Cancel</Button>
-        </div>
-      ) : (
-        <div className="flex items-center gap-1.5">
-          <Button type="button" size="sm" variant="outline" disabled={pending} title="Clicks Submit on the form in Chrome, as it is now" onClick={() => setConfirm(true)}>
-            <Send /> Submit it
-          </Button>
-          <Button type="button" size="sm" variant="ghost" disabled={pending} title="Closes the form unsent; the application goes to Runner stuck" onClick={() => run(() => formAction(form.applicationId, "hand_back"))}>
-            <Undo2 /> Hand back
-          </Button>
-        </div>
-      )}
-      {confirm && <p className="text-xs text-muted-foreground">Sends the form as the screenshot shows it.</p>}
+      <div className="flex items-center gap-1.5">
+        <Button type="button" size="sm" variant="outline" disabled={pending} title="Clicks Submit on the form in Chrome, as the screenshot shows it" onClick={() => run(() => formAction(form.applicationId, "submit"))}>
+          <Send /> Submit it
+        </Button>
+        <Button type="button" size="sm" variant="ghost" disabled={pending} title="Closes the form unsent; the application goes to Runner stuck" onClick={() => run(() => formAction(form.applicationId, "hand_back"))}>
+          <Undo2 /> Hand back
+        </Button>
+      </div>
       {error && <p className="text-xs text-destructive">{error}</p>}
     </div>
   );

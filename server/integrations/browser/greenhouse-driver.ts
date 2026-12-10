@@ -17,7 +17,7 @@ const byId = (fieldName: string) => `[id=${JSON.stringify(domId(fieldName))}]`;
 const norm = (s: string) => s.replace(/\s+/g, " ").trim().toLowerCase();
 /** Greenhouse's check after submit: "enter the 8-character code sent to your email". */
 const EMAIL_CODE = /code (was |that was |we )?(sent|emailed) to|security code|verification code/i;
-const CONFIRMED = /thank you for (applying|your (application|interest))|application (has been |was )?(received|submitted)/i;
+const CONFIRMED = /thank(s| you) for (applying|submitting|your (application|interest|submission))|application (has been |was )?(successfully )?(received|submitted)/i;
 
 /**
  * A FormDriver for one Greenhouse tab.
@@ -259,7 +259,7 @@ export function greenhouseDriver(page: Page, formTimeoutMs = 15_000, pace: Pace 
     },
 
     async submit() {
-      await form.locator('button[type="submit"]').click();
+      await clickSubmit(form.locator('button[type="submit"]'));
     },
 
     async screenshot() {

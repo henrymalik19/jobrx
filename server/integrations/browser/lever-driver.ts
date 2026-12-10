@@ -16,7 +16,7 @@ import { clickSubmit } from "./submit";
 const norm = (s: string) => s.replace(/\s+/g, " ").trim().toLowerCase();
 const byName = (name: string) => `[name=${JSON.stringify(name)}]`;
 const REFUSED = /there was an error verifying your application[^\n]*/i;
-const CONFIRMED =/application (has been |was )?(successfully )?(received|submitted)|thank(s| you) for (applying|your application)/i;
+const CONFIRMED = /application (has been |was )?(successfully )?(received|submitted)|thank(s| you) for (applying|submitting|your (application|interest|submission))/i;
 
 /**
  * A FormDriver for one Lever tab.

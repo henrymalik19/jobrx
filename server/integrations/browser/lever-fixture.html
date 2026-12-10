@@ -9,6 +9,8 @@
 <style>.hidden { display: none; }</style></head>
 <body>
   <form id="application-form">
+    <!-- Lever's hCaptcha keeps its own hidden submit button ahead of the real one. -->
+    <button type="submit" class="hidden" id="hcaptchaSubmitBtn" style="display:none"></button>
     <div>
       <input type="file" name="resume" id="resume-upload-input">
       <span class="resume-upload-working hidden">Analyzing resume...</span>

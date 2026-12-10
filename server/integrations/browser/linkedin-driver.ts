@@ -7,6 +7,7 @@
 // LinkedIn's class names are generated, so everything is found by role, label and text. It never tries to
 // get past a security check or CAPTCHA: it reports one, and the runner stops LinkedIn work until you've
 // dealt with it.
+import { SubmitBlocked } from "./submit";
 import type { Locator, Page } from "playwright-core";
 import type { FormDriver, PageQuestion } from "@/server/modules/apply/apply.service";
 import { sameText, type FillStep } from "@/server/modules/apply/fill-plan";
@@ -397,7 +398,7 @@ export function linkedinDriver(page: Page, pace: Pace = HUMAN): FormDriver {
 
     async submit() {
       const send = button(/submit application/i);
-      if ((await send.count()) === 0) return;
+      if ((await send.count()) === 0) throw new SubmitBlocked("the form isn't on its last page yet (no Submit button), so a page still needs something");
       await pause(page, pace);
       await send.first().click();
     },

@@ -2,6 +2,7 @@
 // evidence, let the user submit (or submit on a trusted platform), record the
 // confirmation and mark it submitted. Anything it can't do is handed back as
 // Apply yourself with the reason; it never works around CAPTCHAs or bot checks.
+import { SubmitBlocked } from "@/server/integrations/browser/submit";
 import type { Db, Json } from "@/server/db/types";
 import { ValidationError } from "@/server/core/errors";
 import { getApplication, transition } from "@/server/modules/applications/applications.repository";
@@ -386,10 +387,21 @@ async function waitForConfirmation(deps: ApplyDeps, steps: FillStep[], app: Appl
       }
       deps.log(`${app.id}: submitting, as asked from the app`);
       await setApplyStep(deps.db, app.id, "submitting", "Submitting, as you asked from the app.");
-      await driver.submit().catch((err) => deps.log(`${app.id}: submit failed: ${(err as Error).message}`));
+      const blocked = await driver.submit().then(
+        () => null,
+        (err) => {
+          deps.log(`${app.id}: submit failed: ${(err as Error).message}`);
+          return err instanceof SubmitBlocked ? err.message : "Submit wouldn't take the click";
+        },
+      );
       submittedAt = Date.now();
       byApp = true;
       saidNotThrough = false;
+      if (blocked) {
+        // Said now, not after waiting for a confirmation that can't come.
+        saidNotThrough = true;
+        await waitForYou(deps, app, `Couldn't submit from the app: ${blocked}. Look at it in the Chrome window, or hand it back.`);
+      }
     }
     if (submittedAt && !saidNotThrough && Date.now() - submittedAt > SUBMIT_FROM_APP_MS) {
       // Still on the form: something on it needs you (a required field, a check).
