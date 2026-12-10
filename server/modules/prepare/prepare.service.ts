@@ -30,7 +30,11 @@ import { failInterruptedRuns, finishRun, startRun } from "@/server/modules/runs/
 import { getUserSetting } from "@/server/modules/settings/settings.service";
 import { getApplicationResume, resumeOutdated, saveApplicationResume, tailorResume } from "@/server/modules/resumes/resumes.service";
 import { skipsTailoring, usesLinkedInResume } from "@/server/modules/apply/linkedin-resume";
-import { wantedJobIds } from "@/server/modules/discovery/paraform-lists";
+import { wantedJobIds as listRoleJobIds } from "@/server/modules/discovery/paraform-lists";
+import { wantedMessageJobIds } from "@/server/modules/outreach/outreach.service";
+
+/** Jobs you asked for: roles recruiters sent you on Paraform (or you added there), and recruiters' LinkedIn messages you asked to apply to. */
+const wantedJobIds = async (db: Db, userId: string) => [...new Set([...(await listRoleJobIds(db, userId)), ...(await wantedMessageJobIds(db, userId))])];
 import type { PromptLesson } from "@/server/modules/matching/scoring-prompt";
 import { getMonthlySpend, recordUsage } from "@/server/modules/usage/usage.service";
 import { BatchPending, type Batcher } from "@/server/modules/usage/llm-batches";

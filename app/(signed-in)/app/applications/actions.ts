@@ -13,6 +13,7 @@ import { answerQuestions, approveApplication, getApplication, IllegalTransitionE
 import { retryApply } from "@/server/modules/apply/apply.service";
 import { excludeCompany } from "@/server/modules/criteria/criteria.service";
 import { ensureResume, rebuildResume, redraftAnswer } from "@/server/modules/prepare/prepare.service";
+import { draftHiringManager, updateHiringManager, type HiringManagerChange } from "@/server/modules/outreach/outreach.service";
 import type { FormMessageState } from "../../_components/form-message";
 
 const text = (formData: FormData, name: string) => String(formData.get(name) ?? "");
@@ -149,4 +150,30 @@ export async function rebuildResumeAction(_prev: FormMessageState, formData: For
     if (err instanceof ValidationError) return { error: err.message };
     throw err;
   }
+}
+
+/** Drafts who to reach about a sent application and the note and email to them; returns an error message or null. */
+export async function draftHiringManagerAction(applicationId: string): Promise<string | null> {
+  const { db, owner } = await ownerContext();
+  try {
+    await draftHiringManager({ db, userId: owner.id, call: createClaudeCaller(DRAFTING_MODEL) }, applicationId);
+  } catch (err) {
+    if (err instanceof ValidationError) return err.message;
+    throw err;
+  }
+  refresh();
+  return null;
+}
+
+/** Names the hiring manager you found, or marks the note sent, answered, skipped or open again; returns an error message or null. */
+export async function updateHiringManagerAction(applicationId: string, change: HiringManagerChange): Promise<string | null> {
+  const { db, owner } = await ownerContext();
+  try {
+    await updateHiringManager(db, owner.id, applicationId, change);
+  } catch (err) {
+    if (err instanceof ValidationError) return err.message;
+    throw err;
+  }
+  refresh();
+  return null;
 }

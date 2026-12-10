@@ -18,6 +18,8 @@ const LOOK: Record<NotificationKind, { icon: typeof Bell; className: string }> =
   submitted: { icon: CircleCheck, className: "text-success" },
   prepared: { icon: Inbox, className: "text-info" },
   access_request: { icon: UserPlus, className: "text-info" },
+  recruiter_message: { icon: MessageSquare, className: "text-info" },
+  follow_up: { icon: Bell, className: "text-warning" },
 };
 
 /** How long ago, short: "now", "5m", "3h", "2d", then the date. */

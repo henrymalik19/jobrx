@@ -8,6 +8,7 @@ import { approveApplication, IllegalTransitionError, skipApplication } from "@/s
 import type { EmailKind } from "@/server/modules/tracking/classify";
 import { dismissEmail, linkEmail } from "@/server/modules/tracking/tracking.service";
 import { setRoleChoice } from "@/server/modules/discovery/paraform-lists";
+import { setRecruiterMessage } from "@/server/modules/outreach/outreach.service";
 
 /** Links an email to an application (saying what it is, for an unsorted one) and moves it; returns an error message or null. */
 export async function linkEmailAction(emailId: string, applicationId: string, kind?: EmailKind): Promise<string | null> {
@@ -65,6 +66,19 @@ export async function recruiterRoleAction(roleId: string, choice: "add" | "dismi
   const { db, owner } = await ownerContext();
   try {
     await setRoleChoice(db, owner.id, roleId, choice);
+  } catch (err) {
+    if (err instanceof ValidationError) return err.message;
+    throw err;
+  }
+  refresh();
+  return null;
+}
+
+/** Marks a recruiter's LinkedIn message replied or not for you, or asks for an application to its job; returns an error message or null. */
+export async function recruiterMessageAction(id: string, action: "replied" | "dismissed" | "want"): Promise<string | null> {
+  const { db, owner } = await ownerContext();
+  try {
+    await setRecruiterMessage(db, owner.id, id, action);
   } catch (err) {
     if (err instanceof ValidationError) return err.message;
     throw err;

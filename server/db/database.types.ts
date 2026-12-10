@@ -659,6 +659,44 @@ isOneToOne: false
                   Relationships: [
                     
                   ]
+                },"outreach": {
+                  Row: {
+                    "application_id": string | null,"company": string | null,"created_at": string,"draft": string | null,"draft_email": string | null,"follow_up_at": string | null,"id": string,"job_id": string | null,"kind": string,"link_url": string | null,"message": string | null,"message_id": string | null,"person_name": string | null,"person_title": string | null,"posting_url": string | null,"reason": string | null,"reminded_at": string | null,"sent_at": string | null,"status": string,"subject": string | null,"target": string | null,"updated_at": string,"user_id": string,"wanted": boolean
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "application_id"?: string | null,"company"?: string | null,"created_at"?: string,"draft"?: string | null,"draft_email"?: string | null,"follow_up_at"?: string | null,"id"?: string,"job_id"?: string | null,"kind": string,"link_url"?: string | null,"message"?: string | null,"message_id"?: string | null,"person_name"?: string | null,"person_title"?: string | null,"posting_url"?: string | null,"reason"?: string | null,"reminded_at"?: string | null,"sent_at"?: string | null,"status"?: string,"subject"?: string | null,"target"?: string | null,"updated_at"?: string,"user_id": string,"wanted"?: boolean
+                  }
+                  Update: {
+                    "application_id"?: string | null,"company"?: string | null,"created_at"?: string,"draft"?: string | null,"draft_email"?: string | null,"follow_up_at"?: string | null,"id"?: string,"job_id"?: string | null,"kind"?: string,"link_url"?: string | null,"message"?: string | null,"message_id"?: string | null,"person_name"?: string | null,"person_title"?: string | null,"posting_url"?: string | null,"reason"?: string | null,"reminded_at"?: string | null,"sent_at"?: string | null,"status"?: string,"subject"?: string | null,"target"?: string | null,"updated_at"?: string,"user_id"?: string,"wanted"?: boolean
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "outreach_application_id_fkey"
+      columns: ["application_id"]
+isOneToOne: false
+      referencedRelation: "applications"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "outreach_application_id_fkey"
+      columns: ["application_id"]
+isOneToOne: false
+      referencedRelation: "public_applications"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "outreach_job_id_fkey"
+      columns: ["job_id"]
+isOneToOne: false
+      referencedRelation: "jobs"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "outreach_user_id_fkey"
+      columns: ["user_id"]
+isOneToOne: false
+      referencedRelation: "users"
+      referencedColumns: ["id"]
+    }
+                  ]
                 },"platforms": {
                   Row: {
                     "ats": string,"clean_streak": number,"created_at": string,"mode": string,"required_streak": number,"updated_at": string,"user_id": string

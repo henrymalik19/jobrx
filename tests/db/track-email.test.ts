@@ -298,4 +298,24 @@ describe("rechecking recent emails", () => {
     await runTrackEmail({ ...deps(), readMail: async () => [recruiter], importList, recheckLists });
     expect(imported).toHaveLength(1);
   });
+
+  it("hands a recruiter's LinkedIn message to outreach, reads it again when that fails, and checks follow-ups", async () => {
+    const message = mail("in1", "Staff Engineer at Acme", "Hi, a role for you.", { fromAddress: "inmail-hit-reply@linkedin.com", fromName: "Jordan Reyes" });
+    const results: ("saved" | "failed")[] = ["failed", "saved"];
+    const given: string[] = [];
+    const recruiterMessage = async (m: InboxMail) => {
+      given.push(m.messageId);
+      return results.shift()!;
+    };
+    let followUps = 0;
+    const first = await runTrackEmail({ ...deps(), readMail: async () => [message], recruiterMessage, followUps: async () => ++followUps });
+    expect(first.counts).toMatchObject({ deferred: 1, follow_ups: 1 });
+    expect((await db.from("emails").select("id").eq("message_id", message.messageId)).data).toEqual([]);
+    const second = await runTrackEmail({ ...deps(), readMail: async () => [message], recruiterMessage });
+    expect(second.counts.recruiter_messages).toBe(1);
+    expect(given).toEqual([message.messageId, message.messageId]);
+    // The email itself is still kept, as LinkedIn's (an alert), without asking Claude.
+    const { data } = await db.from("emails").select("classification").eq("message_id", message.messageId).single();
+    expect(data!.classification).toBe("job_alert");
+  });
 });

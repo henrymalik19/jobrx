@@ -33,6 +33,9 @@ import { isTabId, laneHref, laneItems, laneOf, lanePosition, TABS, type TabId } 
 import { DecideActions, MarkAppliedButton, RebuildResumeButton, RetryApplyButton } from "../decide-actions";
 import { isResumeOutdated, recheckOpenQuestions, RESUME_STATUSES, RULES_VERSION } from "@/server/modules/prepare/prepare.service";
 import { createClaudeCaller } from "@/server/integrations/anthropic/claude";
+import { getHiringManager, SENT_STATUSES } from "@/server/modules/outreach/outreach.service";
+import { peopleSearchUrl } from "@/server/modules/outreach/linkedin-message";
+import { HiringManager } from "./hiring-manager";
 import { QuestionForm } from "../question-form";
 import { PdfViewer } from "../pdf-viewer";
 import { AnswersForm } from "../answers-form";
@@ -394,13 +397,15 @@ async function ApplicationDetail({ params, searchParams }: { params: Params; sea
     await recheckOpenQuestions({ db, catalog: catalogClient(), userId: owner.id, call: createClaudeCaller() }, { applicationIds: [app.id], onlyOutdated: true }).catch(() => null);
     app = (await getApplication(db, owner.id, id, { fresh: true })) ?? app;
   }
-  const [match, resume, runs, emails, skip, limit] = await Promise.all([
+  const sent = (SENT_STATUSES as readonly string[]).includes(app.status);
+  const [match, resume, runs, emails, skip, limit, outreach] = await Promise.all([
     getJobMatch(db, owner.id, app.job.id),
     getApplicationResume(db, app.id),
     countApplyRuns(db, app.id),
     listApplicationEmails(db, owner.id, app.id),
     app.status === "skipped" ? getSkipReason(db, app.id) : null,
     getCompanyLimit(db, owner.id, app.job.company_id, new Date()),
+    sent ? getHiringManager(db, owner.id, app.id) : null,
   ]);
   const url = resume?.pdf_path ? await signedPdfUrl(db, resume.pdf_path).catch(() => null) : null;
   // Waiting for you in Chrome with boxes empty: answered here, the runner types them in.
@@ -560,6 +565,18 @@ async function ApplicationDetail({ params, searchParams }: { params: Params; sea
             tone="success"
             collapsible
           />
+          {sent && (
+            <HiringManager
+              applicationId={app.id}
+              company={app.job.company_name}
+              searchUrl={outreach?.target ? peopleSearchUrl(app.job.company_name, outreach.target) : null}
+              outreach={outreach && {
+                target: outreach.target, reason: outreach.reason, note: outreach.draft, email: outreach.draft_email,
+                personName: outreach.person_name, personUrl: outreach.link_url, status: outreach.status,
+                sentAt: outreach.sent_at, followUpAt: outreach.follow_up_at,
+              }}
+            />
+          )}
           <EmailsCard emails={emails} now={now} />
         </div>
         <aside className="flex flex-col gap-6 lg:sticky lg:top-32">

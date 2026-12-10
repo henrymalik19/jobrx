@@ -16,6 +16,8 @@ export const NOTIFICATION_KINDS = [
   "submitted", // the runner submitted an application
   "prepared", // new applications to review or answer
   "access_request", // someone asked to join (the owner's)
+  "recruiter_message", // a recruiter messaged you on LinkedIn
+  "follow_up", // time to follow up with a hiring manager you wrote to
 ] as const;
 
 /** One kind of notification. */

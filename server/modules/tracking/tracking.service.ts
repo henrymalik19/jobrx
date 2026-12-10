@@ -12,6 +12,7 @@ import { applicationHref, notify, type NotificationKind } from "@/server/modules
 import { getApplication, listApplications, listTransitions, transition, type AppStatus } from "@/server/modules/applications/applications.service";
 import { finishRun, startRun } from "@/server/modules/runs/runs.service";
 import { paraformListIds } from "@/server/integrations/ats/paraform";
+import { isInmail } from "@/server/modules/outreach/linkedin-message";
 import { getMonthlySpend, recordUsage } from "@/server/modules/usage/usage.service";
 import { catalogText } from "@/server/modules/questions/questions.repository";
 
@@ -74,6 +75,13 @@ export type TrackDeps = {
   importList?: (listId: string, subject: string) => Promise<number>;
   /** Reads your lists again for roles added since (every few hours); returns how many were new. */
   recheckLists?: () => Promise<number>;
+  /**
+   * Saves a recruiter's LinkedIn message (LinkedIn's email about an InMail) with the job it's about and a drafted
+   * reply; "failed" leaves the email to read again next run. Without it they're sorted as alerts, as before.
+   */
+  recruiterMessage?: (mail: InboxMail) => Promise<"saved" | "not_a_job" | "seen" | "failed">;
+  /** Reminds you to follow up with hiring managers you wrote to who haven't answered; returns how many. */
+  followUps?: () => Promise<number>;
 };
 
 /** What one run did. */
@@ -91,6 +99,10 @@ export type TrackCounts = {
   rechecked?: number;
   /** Roles from recruiters' Paraform lists saved as new jobs. */
   recruiter_roles?: number;
+  /** Recruiters' LinkedIn messages saved for To do. */
+  recruiter_messages?: number;
+  /** Follow-up reminders sent. */
+  follow_ups?: number;
 };
 
 /**
@@ -244,6 +256,12 @@ export async function runTrackEmail(deps: TrackDeps): Promise<{ counts: TrackCou
         return 0;
       });
     }
+    if (deps.followUps) {
+      counts.follow_ups = await deps.followUps().catch((err) => {
+        log(`track_email: couldn't check follow-ups: ${err instanceof Error ? err.message : String(err)}`);
+        return 0;
+      });
+    }
     let spent = budget.spent;
     const handled = new Set<string>();
 
@@ -260,6 +278,19 @@ export async function runTrackEmail(deps: TrackDeps): Promise<{ counts: TrackCou
         } catch (err) {
           log(`track_email: couldn't import the Paraform list in "${mail.subject}": ${err instanceof Error ? err.message : String(err)}`);
         }
+      }
+      // A recruiter's LinkedIn message: saved for To do with a drafted reply (the email itself is still sorted).
+      if (deps.recruiterMessage && isInmail(mail)) {
+        const saved = await deps.recruiterMessage(mail).catch((err) => {
+          log(`track_email: couldn't save the LinkedIn message "${mail.subject}": ${err instanceof Error ? err.message : String(err)}`);
+          return "failed" as const;
+        });
+        if (saved === "failed") {
+          // Read again next run.
+          counts.deferred++;
+          continue;
+        }
+        if (saved === "saved") counts.recruiter_messages = (counts.recruiter_messages ?? 0) + 1;
       }
       const match = matchEmail(mail, tracked);
       // Only a code or a job board's alert is sorted by its sender or subject alone. Everything else is read by

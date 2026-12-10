@@ -58,6 +58,7 @@ const FIXTURES: Record<string, Fixture> = {
   match_criteria: { row: (user_id) => ({ user_id, roles: [], seniority: [], dealbreakers: [], excluded_companies: [] }), key: byUser() },
   matches: { row: (user_id, p) => ({ user_id, job_id: p.jobId, hard_filter_passed: true }) },
   notifications: { row: (user_id) => ({ user_id, kind: "runner_stuck", title: `Note ${uniq()}` }) },
+  outreach: { row: (user_id) => ({ user_id, kind: "recruiter_message", message_id: `<${uniq()}@linkedin.test>`, message: "Private" }) },
   platforms: { row: (user_id) => ({ user_id, ats: "greenhouse" }), key: byUser("ats") },
   profile_skills: { row: (user_id, p) => ({ user_id, skill_id: p.skillId }), key: byUser("skill_id") },
   profiles: { row: (user_id) => ({ user_id, first_name: "Private" }), key: byUser() },
