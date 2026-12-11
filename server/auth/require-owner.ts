@@ -1,5 +1,6 @@
 import "server-only";
 import { redirect } from "next/navigation";
+import { cache } from "react";
 import { createServiceClient } from "@/server/db/service-client";
 import { createUserClient } from "@/server/db/user-client";
 import type { Db } from "@/server/db/types";
@@ -17,9 +18,12 @@ export type OwnerContext = { owner: Owner; db: Db };
  * when nobody is signed in, and signs out anyone who isn't a member (or whose access was removed). RLS then
  * keeps each person to their own rows.
  *
+ * Checked once per page render: the sidebar, the bell and the page all ask, and share the one answer (React's
+ * `cache`, scoped to the request). Server actions and route handlers are not a render, so they check every time.
+ *
  * @returns The signed-in user plus an RLS-bound client to hand to services.
  */
-export async function ownerContext(): Promise<OwnerContext> {
+export const ownerContext = cache(async function ownerContext(): Promise<OwnerContext> {
   const db = await createUserClient();
   const { data, error } = await db.auth.getUser();
   if (error || !data.user) redirect("/login");
@@ -28,7 +32,7 @@ export async function ownerContext(): Promise<OwnerContext> {
     redirect("/login?error=no_access");
   }
   return { owner: { id: data.user.id, email: data.user.email }, db };
-}
+});
 
 /** Like {@link ownerContext} when only the user (not the client) is needed. */
 export async function requireOwner(): Promise<Owner> {
