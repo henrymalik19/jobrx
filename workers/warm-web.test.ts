@@ -8,10 +8,10 @@ describe("warming the web app", () => {
     expect(webAppToWarm({})).toBeNull();
   });
 
-  it("calls the warm-up route", async () => {
+  it("opens the warm-up page", async () => {
     const fetcher = vi.fn(async () => new Response(null, { status: 204 }));
     await warmWeb("https://jobrx.ai", fetcher as unknown as typeof fetch);
-    expect(fetcher).toHaveBeenCalledWith("https://jobrx.ai/api/warm", expect.objectContaining({ cache: "no-store" }));
+    expect(fetcher).toHaveBeenCalledWith("https://jobrx.ai/warm", expect.objectContaining({ cache: "no-store" }));
   });
 
   it("never fails the worker, and does nothing without a site", async () => {
