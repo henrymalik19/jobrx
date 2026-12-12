@@ -8,11 +8,15 @@
 import { createServiceClient } from "@/server/db/service-client";
 import { parseWorkerEnv } from "@/shared/env";
 import { notify, runStages, trackEmail } from "./stages";
+import { warmWeb, webAppToWarm } from "./warm-web";
 
 async function main() {
+  // Wakes the web app while this runs (see warm-web.ts); finished or given up within 5 seconds.
+  const warming = warmWeb(webAppToWarm(process.env));
   const db = createServiceClient(parseWorkerEnv(process.env));
   // Ends with the owner's alert check (server/modules/alerts): this runs every 15 minutes.
   if (!(await runStages(db, [trackEmail, notify], { watch: true }))) process.exitCode = 1;
+  await warming;
 }
 
 main().catch((err) => {

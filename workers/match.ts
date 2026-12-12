@@ -5,10 +5,14 @@
 import { createServiceClient } from "@/server/db/service-client";
 import { parseWorkerEnv } from "@/shared/env";
 import { match, runStages } from "./stages";
+import { warmWeb, webAppToWarm } from "./warm-web";
 
 async function main() {
+  // Wakes the web app while this runs (see warm-web.ts); finished or given up within 5 seconds.
+  const warming = warmWeb(webAppToWarm(process.env));
   const db = createServiceClient(parseWorkerEnv(process.env));
   if (!(await runStages(db, [match]))) process.exitCode = 1;
+  await warming;
 }
 
 main().catch((err) => {
