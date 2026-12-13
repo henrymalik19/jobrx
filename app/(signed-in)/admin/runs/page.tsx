@@ -61,7 +61,7 @@ async function Runs({ searchParams }: { searchParams: SearchParams }) {
                 </TableHeader>
                 <TableBody>
                   {rows.map((r) => {
-                    const submitted = r.outcome === "submitted";
+                    const submitted = r.outcome.startsWith("submitted");
                     const c = r.counts;
                     return (
                       <TableRow key={r.id} className="relative">

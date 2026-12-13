@@ -681,7 +681,7 @@ async function main() {
       try {
         const result = await applyOne({ db, userId, driver: recorded, extraSteps: greenhouse ? greenhouseExtras(home, school, role) : [], readEmailCode: inbox?.waitForCode, mapFields, alternatives, askInApp, postingClosed, saveApplyLimit, refreshResume, saveResume, fullName: name, email, log: both, filled, fillTurn, requested, fillsRequested, reportLeft }, app);
         outcome =
-          result.result === "submitted" ? "submitted"
+          result.result === "submitted" ? (result.unconfirmed ? "submitted (the site didn't confirm it)" : "submitted")
           : result.result === "needs_answers" ? `questions for you: ${result.questions}`
           : result.result === "closed" ? "posting closed: expired"
           : `handed back: ${result.reason}`;

@@ -105,7 +105,7 @@ export function parseRunLog(text: string): RunLog {
     }
     if (line.startsWith("outcome: ")) {
       const outcome = line.slice(9);
-      note(at, outcome === "submitted" ? "Submitted" : `Ended: ${outcome.replace(/^handed back: /, "handed back, ")}`, outcome !== "submitted");
+      note(at, outcome.startsWith("submitted") ? `S${outcome.slice(1)}` : `Ended: ${outcome.replace(/^handed back: /, "handed back, ")}`, !outcome.startsWith("submitted"));
       continue;
     }
     // Other lines: the run id on a status message is noise to a reader.

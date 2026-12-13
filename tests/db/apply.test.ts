@@ -21,6 +21,7 @@ import { markPostingClosed } from "@/server/modules/apply/posting-closed";
 import type { FillStep } from "@/server/modules/apply/fill-plan";
 import { APPLY_RUNS_BUCKET, listApplyRuns, listRunFilters, saveApplyRun } from "@/server/modules/apply/apply-runs";
 import { companiesAtLimit, saveApplyLimit as saveApplyLimitOnServer } from "@/server/modules/companies/apply-limits";
+import { SubmitBlocked } from "@/server/integrations/browser/submit";
 import type {} from "./setup";
 import { testUser } from "./users";
 
@@ -338,7 +339,7 @@ describe("apply runner", () => {
     expect((await app(id)).status).toBe("manual");
   });
 
-  it("in auto mode, tells you soon when the site doesn't confirm its submit, and says it was submitted if it times out", async () => {
+  it("in auto mode, tells you soon when the site doesn't confirm its submit, and moves it to Submitted if it times out", async () => {
     const id = await addApproved("auto-unconfirmed");
     const before = await streak();
     await db.from("platforms").upsert({ user_id: userId, ats: "greenhouse", mode: "auto", clean_streak: 3 }, { onConflict: "user_id,ats" });
@@ -351,13 +352,50 @@ describe("apply runner", () => {
     try {
       const outcome = await applyOne({ ...deps(fake.driver), waitMs: 60_000, sleep: async () => void (offset += 5000) }, job);
       expect(fake.submits).toHaveLength(1);
-      expect(outcome).toMatchObject({ result: "handed_back", reason: expect.stringContaining("It was submitted, but the site didn't confirm it") });
+      expect(outcome).toEqual({ result: "submitted", changed: [], unconfirmed: true });
+      // Not a clean run: back under supervision.
+      expect(await streak()).toMatchObject({ mode: "supervised", clean_streak: 0 });
     } finally {
       Date.now = realNow;
       await db.from("platforms").update({ mode: before?.mode ?? "supervised", clean_streak: before?.clean_streak ?? 0 }).eq("user_id", userId).eq("ats", "greenhouse");
     }
     const { data: told } = await db.from("notifications").select("kind, body").eq("user_id", userId).eq("kind", "runner_waiting").ilike("body", "Submitted, but the site hasn't confirmed it%");
     expect(told).toHaveLength(1);
+    // Submitted, so it can't be sent to the runner again (filled and announced a second time).
+    expect(await app(id)).toMatchObject({ status: "submitted", apply_step: null, apply_note: expect.stringContaining("didn't show a confirmation") });
+    await expect(retryApply(db, userId, id)).rejects.toThrow();
+  });
+
+  it("moves a form you submitted yourself to Submitted when the site's thank-you page isn't one it knows", async () => {
+    const id = await addApproved("hand-submitted");
+    const [job] = (await listReadyToApply(db, userId, ["greenhouse"])).filter((a) => a.id === id);
+    const fake = fakeDriver({ neverSubmitted: true });
+    // The form's fields are gone from the tab once it's sent.
+    let sent = false;
+    const driver: FormDriver = { ...fake.driver, values: async () => (sent ? {} : fake.driver.values([])) };
+    const outcome = await applyOne({ ...deps(driver), waitMs: 0, filled: () => void (sent = true) }, job);
+    expect(fake.submits).toHaveLength(0);
+    expect(outcome).toEqual({ result: "submitted", changed: [], unconfirmed: true });
+    expect((await app(id)).status).toBe("submitted");
+  });
+
+  it("hands back when Submit from the app didn't go through and the form is still showing", async () => {
+    const id = await addApproved("submit-blocked");
+    const [job] = (await listReadyToApply(db, userId, ["greenhouse"])).filter((a) => a.id === id);
+    const fake = fakeDriver({ neverSubmitted: true });
+    const driver: FormDriver = { ...fake.driver, submit: async () => { throw new SubmitBlocked("a check is in the way"); } };
+    let asks = 0;
+    const requested = () => (++asks === 2 ? ("submit" as const) : null);
+    const realNow = Date.now;
+    let offset = 0;
+    Date.now = () => realNow() + offset;
+    try {
+      const outcome = await applyOne({ ...deps(driver), requested, waitMs: 60_000, sleep: async () => void (offset += 5000) }, job);
+      expect(outcome).toMatchObject({ result: "handed_back", reason: expect.stringContaining("it didn't go through"), closeTab: true });
+    } finally {
+      Date.now = realNow;
+    }
+    expect((await app(id)).status).toBe("manual");
   });
 
   it("submits a waiting form when you ask from the app, as you would", async () => {

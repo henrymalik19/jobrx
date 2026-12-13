@@ -20,7 +20,7 @@ async function Run({ params }: { params: Params }) {
   const [{ admin }, { id }] = await Promise.all([adminContext(), params]);
   const run = await getApplyRun(admin, id);
   if (!run) notFound();
-  const submitted = run.outcome === "submitted";
+  const submitted = run.outcome.startsWith("submitted");
   const now = new Date();
   return (
     <>

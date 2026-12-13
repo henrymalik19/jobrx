@@ -203,7 +203,8 @@ type Remote = {
 
 /** How one run ended. */
 export type ApplyOutcome =
-  | { result: "submitted"; changed: string[] }
+  /** unconfirmed: the site never showed its confirmation page (see {@link submittedUnconfirmed}). */
+  | { result: "submitted"; changed: string[]; unconfirmed?: true }
   /** closeTab: nobody is using the tab any more (the wait timed out); otherwise it stays open to finish by hand. */
   | { result: "handed_back"; reason: string; closeTab?: boolean }
   /** A form in pages had questions for you: discarded unsent, and asked in the app. */
@@ -301,6 +302,27 @@ const FINAL_REFUSAL = /application limit|limit(ing)? applications|maximum number
 /** The part of {@link FINAL_REFUSAL} that's a limit on how many you can send there. */
 const LIMIT = LIMIT_MESSAGE;
 
+/**
+ * Submitted, but the site never showed a confirmation page the runner knows: moved to Submitted all the same (the
+ * confirmation email moves it on to Confirmed). Handing it back instead let it be sent to the runner again, which
+ * filled the form a second time and said it was ready for you to submit.
+ */
+export async function submittedUnconfirmed(
+  deps: ApplyDeps, app: ApplyJob, platform: Platform, within: string,
+): Promise<Extract<ApplyOutcome, { result: "submitted" }>> {
+  const note = `Submitted, but the site didn't show a confirmation within ${within}. Look for its confirmation email; if none comes, check on the site whether it went through.`;
+  deps.log(`${app.id}: submitted, not confirmed by the site`);
+  await setApplyStep(deps.db, app.id, null, note);
+  await transition(deps.db, app.id, "submitted", "worker:unconfirmed", { mode: platform.mode, reason: note });
+  // Not a clean run: a trusted platform goes back under supervision.
+  if (platform.mode === "auto") await updatePlatform(deps.db, deps.userId, app.job.source, { clean_streak: 0, mode: "supervised" });
+  await notify(deps.db, deps.userId, {
+    kind: "submitted", title: `Submitted (not confirmed): ${app.job.title} at ${app.job.company_name}`, body: note,
+    href: applicationHref(app.id), applicationId: app.id,
+  });
+  return { result: "submitted", changed: [], unconfirmed: true };
+}
+
 /** The company won't take this application: it's skipped with what they said (nothing to retry or finish by hand). */
 async function notTaken(deps: ApplyDeps, app: ApplyJob, said: string): Promise<Extract<ApplyOutcome, { result: "handed_back" }>> {
   const reason = `${app.job.company_name} won't take this application: "${said}"`.slice(0, 500);
@@ -349,6 +371,8 @@ async function waitForConfirmation(deps: ApplyDeps, steps: FillStep[], app: Appl
   let askedForCode = false;
   /** When it submitted because you asked from the app, and whether it said that didn't go through. */
   let submittedAt: number | null = autoSubmitted ? Date.now() : null;
+  /** Whether a Submit click went through (the runner's own, or from the app), not refused by the page. */
+  let clicked = autoSubmitted;
   let byApp = false;
   let saidNotThrough = false;
   while (Date.now() < deadline) {
@@ -395,6 +419,7 @@ async function waitForConfirmation(deps: ApplyDeps, steps: FillStep[], app: Appl
         },
       );
       submittedAt = Date.now();
+      clicked = clicked || !blocked;
       byApp = true;
       saidNotThrough = false;
       if (blocked) {
@@ -435,7 +460,14 @@ async function waitForConfirmation(deps: ApplyDeps, steps: FillStep[], app: Appl
     }
     await sleep(pollMs);
   }
-  return { timedOut: true as const, submitted: submittedAt != null };
+  // Submitted when a click went through, or when the form is gone from the tab (you submitted it yourself and the
+  // site's thank-you page isn't one the runner knows). A form in pages ends on a review page without the fields
+  // from earlier pages, so there only a click counts.
+  const paged = !!(driver.nextPage && driver.pageQuestions);
+  const readable = steps.filter((s) => s.kind !== "resume" && s.kind !== "check" && s.kind !== "decline");
+  const formGone = !paged && readable.length > 0 && !driver.closed()
+    && Object.keys(await driver.values(readable).catch(() => ({ unknown: "" }))).length === 0;
+  return { timedOut: true as const, submitted: clicked || formGone, tried: submittedAt != null };
 }
 
 /** Text answers to the form's date pickers, as the date to type; one that names no date is left as it is (and won't fill). */
@@ -920,9 +952,10 @@ async function run(deps: ApplyDeps, app: ApplyJob): Promise<ApplyOutcome> {
   }
   if ("timedOut" in waited) {
     const within = yours ? "an hour" : "30 minutes";
-    // One that was submitted may have gone through without a confirmation page: check before applying again.
-    const reason = waited.submitted
-      ? `It was submitted, but the site didn't confirm it within ${within}. Check your email or the site for whether it went through before applying again.`
+    // Sent without a confirmation page: Submitted, so it's never filled and announced again.
+    if (waited.submitted) return submittedUnconfirmed(deps, app, platform, within);
+    const reason = waited.tried
+      ? `Submit was clicked, but the form was still showing after ${within}: it didn't go through.`
       : `Nobody submitted the form within ${within}.`;
     return { ...(await fail(reason)), closeTab: true };
   }
