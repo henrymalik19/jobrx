@@ -208,3 +208,20 @@ export function declineOption(question: Pick<FormQuestion, "fieldType" | "option
   const o = declines[0];
   return { answer: o.label, value: question.fieldType === "multiselect" ? [o.value] : o.value };
 }
+
+/**
+ * Words a question must use somewhere (its label, description or options) to be the catalog question it was
+ * matched to. A match without them was a mistake: "Work Authorization" (Yes, I am authorized / No, I am not)
+ * once got matched to requires_sponsorship, so the runner answered "No, I am not authorized".
+ */
+const MUST_MENTION: Record<string, RegExp> = {
+  requires_sponsorship: /sponsor|visa|immigration/i,
+};
+
+/** Whether a form question could be the catalog question `key`: false when it can't be, so it goes to you. */
+export function fitsCatalogQuestion(key: string, question: Pick<FormQuestion, "label" | "description" | "options">): boolean {
+  const words = MUST_MENTION[key];
+  if (!words) return true;
+  const text = [question.label, question.description ?? "", ...question.options.map((o) => o.label)].join(" ");
+  return words.test(text);
+}

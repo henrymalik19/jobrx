@@ -42,6 +42,7 @@ import { findAiRestriction, postingFlags, visibleText, type ApplicationFlag } fr
 import {
   criteriaValue,
   declineOption,
+  fitsCatalogQuestion,
   normalizeQuestion,
   profileValue,
   shapeAnswer,
@@ -271,6 +272,8 @@ const valueText = (v: AnswerValue): string =>
 
 /** Fills a row from a catalog question: auto when its value fits the form, otherwise Needs you. */
 function answerFromQuestion(row: Draft, q: FormQuestion, question: Question, ctx: RunContext, mapping: Mapping): Partial<Draft> | "draft" {
+  // A wrong match isn't linked either: your answer would be saved as the catalog question's for every form.
+  if (!fitsCatalogQuestion(question.key, q)) return { bucket: "needs_user", reason: `this doesn't look like "${question.label}"` };
   const linked = { question_id: question.id };
   if (question.answer_source === "drafted") return "draft";
   if (question.answer_source === "ask") return { ...linked, bucket: "needs_user", reason: `"${question.label}" is always answered by you` };

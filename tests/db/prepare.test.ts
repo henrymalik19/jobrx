@@ -40,6 +40,14 @@ const q = (fieldName: string, label: string, extra: Partial<FormQuestion> = {}):
 });
 const yesNo = [{ label: "Yes", value: "1" }, { label: "No", value: "0" }];
 const sponsorship = q("q_sponsor", `Will you require visa sponsorship ${tag}?`, { fieldType: "select", options: yesNo });
+// Lever's wording, which was once matched to sponsorship and answered "No, I am not authorized".
+const workAuth = q("q_auth", `Work Authorization ${tag}`, {
+  fieldType: "select",
+  options: [
+    { label: "Yes, I am authorized to work in the United States", value: "yes" },
+    { label: "No, I am not authorized to work in the United States", value: "no" },
+  ],
+});
 const whyUs = q("q_why", "Why do you want to work here?", { fieldType: "textarea" });
 const clearance = q("q_clear", `Do you hold an active security clearance ${tag}?`, { fieldType: "select", options: yesNo });
 const pilot = q("q_pilot", `Are you a licensed pilot ${tag}?`, { fieldType: "select", options: yesNo });
@@ -52,6 +60,7 @@ const timeZone = q("q_tz", `Which time zone are you in ${tag}?`, {
 const forms: Record<string, ApplicationForm> = {
   plain: { descriptionHtml: "<p>Build APIs.</p>", questions: [q("resume", "Resume", { fieldType: "file" }), sponsorship, whyUs, clearance] },
   again: { descriptionHtml: "<p>Build more APIs.</p>", questions: [sponsorship] },
+  authz: { descriptionHtml: "<p>Authorize APIs.</p>", questions: [workAuth] },
   later: { descriptionHtml: "<p>Build even more APIs.</p>", questions: [clearance] },
   twinA: { descriptionHtml: "<p>Fly APIs.</p>", questions: [pilot] },
   twinB: { descriptionHtml: "<p>Fly more APIs.</p>", questions: [pilot] },
@@ -81,6 +90,8 @@ const call: StructuredCall = async ({ system, user }) => {
   const questions = [...user.matchAll(/^\[(\d+)\] (.*?)(?: \(required\))?$/gm)].map(([, index, label]) => {
     const base = { index: Number(index), question_key: null, new_question: null, skill: null, polarity: "same", confidence: 0.95, qualification_answer: "unknown", supporting_facts: [], reason: "test" };
     if (label.startsWith("Will you require visa sponsorship")) return { ...base, kind: "catalog", question_key: "requires_sponsorship" };
+    // A wrong match, as Claude once made: work authorization is not sponsorship.
+    if (label.startsWith("Work Authorization")) return { ...base, kind: "catalog", question_key: "requires_sponsorship" };
     if (label.startsWith("Do you hold an active security clearance")) {
       return { ...base, kind: "catalog", new_question: { key: `security_clearance_${tag}`, label: "Security clearance", category: "other", answer_type: "boolean" } };
     }
@@ -180,6 +191,14 @@ describe("prepare", () => {
     const app = await application("again");
     expect(app.status).toBe("queued");
     expect(app.application_questions[0]).toMatchObject({ answer: "No", bucket: "auto" });
+  });
+
+  it("sends a question matched to sponsorship that never mentions it to Needs you, unanswered and unlinked", async () => {
+    await prepare(["authz"]);
+    const app = await application("authz");
+    const row = app.application_questions[0] as QuestionRow & { question_id: string | null };
+    expect(row).toMatchObject({ bucket: "needs_user", answer: null, question_id: null });
+    expect(row.reason).toMatch(/doesn't look like "Requires visa sponsorship"/);
   });
 
   it("routes free-text answers to Needs you when the posting restricts AI", async () => {

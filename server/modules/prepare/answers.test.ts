@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { matchCriteriaSchema } from "@/server/modules/criteria/criteria.service";
 import type { ProfileData } from "@/server/modules/profile/profile.service";
-import { criteriaValue, declineOption, normalizeQuestion, profileValue, sameCompany, shapeAnswer, skillYearsValue } from "./answers";
+import { criteriaValue, declineOption, fitsCatalogQuestion, normalizeQuestion, profileValue, sameCompany, shapeAnswer, skillYearsValue } from "./answers";
 
 const now = new Date("2026-10-01T00:00:00Z");
 const job = (employer: string, start: string, end: string | null, skills: string[], current = false) => ({
@@ -137,5 +137,24 @@ describe("security clearance", () => {
     expect(profileValue("security_clearance_level", withLevel("ts_sci"), opts)).toBe("Top Secret/SCI");
     expect(profileValue("has_security_clearance", withLevel("none"), opts)).toBe(false);
     expect(profileValue("has_security_clearance", withLevel(null), opts)).toBeNull();
+  });
+});
+
+describe("fitsCatalogQuestion", () => {
+  const opts = (...labels: string[]) => labels.map((label) => ({ label, value: label }));
+  it("rejects a sponsorship match for a question that never mentions sponsorship, a visa or immigration", () => {
+    expect(fitsCatalogQuestion("requires_sponsorship", {
+      label: "Work Authorization",
+      description: null,
+      options: opts("Yes, I am authorized to work in the United States", "No, I am not authorized to work in the United States"),
+    })).toBe(false);
+  });
+  it("accepts sponsorship wordings, including ones that only say it in the description or options", () => {
+    expect(fitsCatalogQuestion("requires_sponsorship", { label: "Visa Sponsorship", description: null, options: [] })).toBe(true);
+    expect(fitsCatalogQuestion("requires_sponsorship", { label: "Work Authorization", description: null, options: opts("I need sponsorship", "I don't") })).toBe(true);
+    expect(fitsCatalogQuestion("requires_sponsorship", { label: "Status", description: "Do you need immigration support?", options: [] })).toBe(true);
+  });
+  it("leaves other catalog questions alone", () => {
+    expect(fitsCatalogQuestion("work_authorization", { label: "Work Authorization", description: null, options: [] })).toBe(true);
   });
 });
