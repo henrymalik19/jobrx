@@ -18,6 +18,7 @@ import { createInterface } from "node:readline/promises";
 import { Writable } from "node:stream";
 import { createClient } from "@supabase/supabase-js";
 import { chromium, type BrowserContext, type Page } from "playwright-core";
+import { resumeSaver } from "./resume-files";
 import type { Database } from "@/server/db/database.types";
 import type { Db } from "@/server/db/types";
 import { ashbyDriver } from "@/server/integrations/browser/ashby-driver";
@@ -291,11 +292,7 @@ async function main() {
   };
   const files = path.join(tmpdir(), "job-search-autopilot-apply");
   await mkdir(files, { recursive: true });
-  const saveResume = async (pdf: Uint8Array, fileName: string) => {
-    const file = path.join(files, fileName.replace(/[^\w .-]/g, ""));
-    await writeFile(file, pdf);
-    return file;
-  };
+  const saveResume = resumeSaver(files);
 
   // What it reports about itself (Settings shows it): the code it loaded at start, which it keeps running.
   const startedAt = new Date().toISOString();
