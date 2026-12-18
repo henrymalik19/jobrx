@@ -19,6 +19,7 @@ import { Writable } from "node:stream";
 import { createClient } from "@supabase/supabase-js";
 import { chromium, type BrowserContext, type Page } from "playwright-core";
 import { resumeSaver } from "./resume-files";
+import { createOutreach } from "./outreach-runner";
 import type { Database } from "@/server/db/database.types";
 import type { Db } from "@/server/db/types";
 import { ashbyDriver } from "@/server/integrations/browser/ashby-driver";
@@ -69,6 +70,8 @@ const git = (...args: string[]) => {
 const DATA = process.env.JOBRX_DATA_DIR ? path.resolve(process.env.JOBRX_DATA_DIR) : path.resolve("data");
 const SESSION_FILE = path.join(DATA, "apply-session.json");
 const POLL_MS = 20_000;
+/** How often LinkedIn outreach looks at what you asked from the app (Fill in, Send). */
+const OUTREACH_POLL_MS = 5_000;
 /** How often it asks GitHub for newer code (self-update). */
 const UPDATE_CHECK_MS = 10 * 60_000;
 /** How many applications can be open at once: one filling, the rest filled and waiting for you. */
@@ -336,6 +339,8 @@ async function main() {
 
   /** The update step waiting for the runner to be idle (pull, or restart), from the last check. */
   let update: "pull" | "restart" | null = null;
+  /** LinkedIn outreach after you apply (set up once LinkedIn work is); null when LinkedIn is off. */
+  let outreach: ReturnType<typeof createOutreach> | null = null;
   let lastUpdateCheck = 0;
   /** Every 10 minutes: asks GitHub for newer code (see checkForUpdate); logs a reason it won't pull once. */
   const checkUpdate = async () => {
@@ -353,7 +358,7 @@ async function main() {
   };
   /** Updates and restarts when an update is waiting and nothing is open: no form, search or sign-in tab. */
   const updateIfIdle = async () => {
-    if (!idleForUpdate({ update, open: open.size, waiting: waiting.size, searching: !!searching, signInTab: !!signInTab })) return;
+    if (!idleForUpdate({ update, open: open.size, waiting: waiting.size + (outreach?.openCount() ?? 0), searching: !!searching || !!outreach?.busy(), signInTab: !!signInTab })) return;
     if (update === "pull") {
       log("update: pulling the newer code");
       const failed = await pullUpdate(log);
@@ -384,6 +389,7 @@ async function main() {
     if (moved) log(`moved ${moved} application(s) to Runner stuck`);
     const at = new Date().toISOString();
     await reportRunnerStatus(db, userId, { ...status, seenAt: at, stoppedAt: code === RESTART_EXIT ? null : at }).catch(() => undefined);
+    await outreach?.stop().catch(() => undefined);
     await rm(files, { recursive: true, force: true }).catch(() => undefined);
     await (browser as BrowserContext | null)?.close().catch(() => undefined);
     log(code === RESTART_EXIT ? "apply runner restarting" : "apply runner stopped");
@@ -585,6 +591,28 @@ async function main() {
       }
     })().finally(() => (controlBusy = false));
   }, CONTROL_POLL_MS);
+  // LinkedIn outreach: filling in a request or message you asked for from the app, and Send; looking up who to
+  // reach after you apply and who accepted, in the main loop.
+  if (linkedinOn) {
+    outreach = createOutreach({
+      db,
+      userId,
+      chrome,
+      log,
+      notice: (title, body) => tell({ type: "notice", title, body }),
+      askApp,
+      pauseLinkedIn,
+      linkedinFree: () =>
+        !stopping && !update && !linkedinPaused && !signInTab && !control.linkedin_paused && !runnerHeld(control, runnerId) && !searching
+        && ![...openSources.values()].includes("linkedin"),
+    });
+  }
+  let outreachBusy = false;
+  const outreachTimer = setInterval(() => {
+    if (!outreach || outreachBusy || stopping) return;
+    outreachBusy = true;
+    void outreach.tick().catch((err) => log(`outreach: ${(err as Error).message}`)).finally(() => (outreachBusy = false));
+  }, OUTREACH_POLL_MS);
   /** What you asked of a form from the app, once. */
   const requested = (applicationId: string): FormAction | null => {
     const action = formActions.get(applicationId) ?? null;
@@ -770,7 +798,8 @@ async function main() {
             .finally(() => (searching = null));
         }
       }
-      if (ready.length === 0 && open.size === 0 && !searching) await closeIfIdle();
+      outreach?.background();
+      if (ready.length === 0 && open.size === 0 && !searching && !outreach?.busy()) await closeIfIdle();
       await heartbeat();
       tellState();
       await checkUpdate();
@@ -783,6 +812,8 @@ async function main() {
   await searching;
   clearInterval(liveTimer);
   clearInterval(controlTimer);
+  clearInterval(outreachTimer);
+  await outreach?.stop().catch(() => undefined);
   await rm(files, { recursive: true, force: true });
   // Set inside chrome(), which TypeScript can't follow from here.
   await (browser as BrowserContext | null)?.close().catch(() => undefined);

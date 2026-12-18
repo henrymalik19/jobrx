@@ -9,6 +9,7 @@ import { setLinkedInResume } from "@/server/modules/apply/linkedin-resume";
 import { setRunnerOff } from "@/server/modules/apply/runner-control";
 import { removePushSubscription, savePushSubscription, sendPush, type BrowserSubscription } from "@/server/modules/notifications/push";
 import { setDigestSettings } from "@/server/modules/notifications/notifications.service";
+import { saveOutreachSettings } from "@/server/modules/outreach/linkedin-outreach";
 import { sendForwardingTest } from "@/server/modules/inbound/inbound.service";
 import { appMailer } from "@/server/integrations/email/app-mail";
 import { createServiceClient } from "@/server/db/service-client";
@@ -116,6 +117,27 @@ export async function sendForwardingTestAction(_prev: FormMessageState): Promise
     const to = await sendForwardingTest(createServiceClient(env), owner.id, appMailer(env));
     refresh();
     return { ok: `Sent to ${to}. Reload in a minute to see whether it came back.` };
+  } catch (err) {
+    if (err instanceof ValidationError) return { error: err.message };
+    throw err;
+  }
+}
+
+/** State of the LinkedIn outreach form: an error, or that it saved. */
+export type OutreachState = { error?: string; saved?: boolean };
+
+/** Saves your LinkedIn outreach: who to reach after you apply, your connection note and your message. */
+export async function setOutreachAction(_prev: OutreachState, formData: FormData): Promise<OutreachState> {
+  const { db, owner } = await ownerContext();
+  try {
+    await saveOutreachSettings(db, owner.id, {
+      hiring_manager: formData.get("hiring_manager") === "on",
+      recruiter: formData.get("recruiter") === "on",
+      note: String(formData.get("note") ?? ""),
+      message: String(formData.get("message") ?? ""),
+    });
+    refresh();
+    return { saved: true };
   } catch (err) {
     if (err instanceof ValidationError) return { error: err.message };
     throw err;

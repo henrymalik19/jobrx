@@ -18,6 +18,8 @@ import { LinkEmail, type LinkTarget } from "./link-email";
 import { Recruiters } from "./recruiters";
 import { listOutreach } from "@/server/modules/discovery/paraform-lists";
 import { listRecruiterMessages, messageWaiting } from "@/server/modules/outreach/outreach.service";
+import { listContactsToSend, notesThisMonth } from "@/server/modules/outreach/linkedin-outreach";
+import { TodoOutreach } from "../../_components/linkedin-contacts";
 import { QuickDecide } from "./quick-decide";
 import { laneHref, splitLanes, TABS, type TabId } from "./lanes";
 import { TableSkeleton } from "../../_components/skeletons";
@@ -167,20 +169,23 @@ function UnmatchedEmails({ emails, unsorted, apps, now }: { emails: UnmatchedEma
 
 async function Todo({ searchParams }: { searchParams: SearchParams }) {
   const { db, owner } = await ownerContext();
-  const [found, params, emails, applied, recruiterLists, messages] = await Promise.all([
+  const [found, params, emails, applied, recruiterLists, messages, contacts, notes] = await Promise.all([
     listApplications(db, owner.id, TABS.flatMap((t) => t.statuses)),
     searchParams,
     listUnmatchedEmails(db, owner.id),
     listApplications(db, owner.id, ["approved", "manual", "submitted", "confirmed", "responded", "interviewing", "offer"]),
     listOutreach(db, owner.id),
     listRecruiterMessages(db, owner.id),
+    listContactsToSend(db, owner.id),
+    notesThisMonth(db, owner.id, new Date()),
   ]);
   // Roles recruiters sent that wait on you: not prepared yet, to approve, or with questions for you.
   const recruiterWaiting = recruiterLists
     .flatMap((l) => l.roles)
     .filter((r) => !r.application || ["queued", "needs_input"].includes(r.application.status) || (r.application.status === "manual" && r.application.applyNote == null)).length
-    + messages.filter(messageWaiting).length;
-  const hasRecruiters = recruiterLists.length > 0 || messages.length > 0;
+    + messages.filter(messageWaiting).length
+    + contacts.length;
+  const hasRecruiters = recruiterLists.length > 0 || messages.length > 0 || contacts.length > 0;
   // One in Missing answers with nothing left to answer moves on now, so it isn't listed as waiting on you.
   const moved = await settleAnswered(db, catalogClient(), owner.id, found).catch(() => [] as string[]);
   const listed = moved.length ? await listApplications(db, owner.id, TABS.flatMap((t) => t.statuses)) : found;
@@ -249,7 +254,12 @@ async function Todo({ searchParams }: { searchParams: SearchParams }) {
         )}
       </nav>
 
-      {showRecruiters ? <Recruiters lists={recruiterLists} messages={messages} now={now} /> : showEmails ? <UnmatchedEmails emails={emails} unsorted={unsorted} apps={applied} now={now} /> : (
+      {showRecruiters ? (
+        <div className="flex flex-col gap-6">
+          <TodoOutreach contacts={contacts} notesLeft={notes.left} />
+          <Recruiters lists={recruiterLists} messages={messages} now={now} />
+        </div>
+      ) : showEmails ? <UnmatchedEmails emails={emails} unsorted={unsorted} apps={applied} now={now} /> : (
 
       <Card className={scrollingTable.card}>
         <CardHeader>

@@ -18,6 +18,7 @@ export const NOTIFICATION_KINDS = [
   "access_request", // someone asked to join (the owner's)
   "recruiter_message", // a recruiter messaged you on LinkedIn
   "follow_up", // time to follow up with a hiring manager you wrote to
+  "linkedin_outreach", // people found on LinkedIn to reach about an application, or one accepted your request
 ] as const;
 
 /** One kind of notification. */

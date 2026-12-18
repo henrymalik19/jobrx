@@ -36,6 +36,8 @@ import { createClaudeCaller } from "@/server/integrations/anthropic/claude";
 import { getHiringManager, SENT_STATUSES } from "@/server/modules/outreach/outreach.service";
 import { peopleSearchUrl } from "@/server/modules/outreach/linkedin-message";
 import { HiringManager } from "./hiring-manager";
+import { LinkedInOutreachCard } from "../../../_components/linkedin-contacts";
+import { getOutreachSettings, listApplicationContacts, notesThisMonth } from "@/server/modules/outreach/linkedin-outreach";
 import { QuestionForm } from "../question-form";
 import { PdfViewer } from "../pdf-viewer";
 import { AnswersForm } from "../answers-form";
@@ -398,7 +400,7 @@ async function ApplicationDetail({ params, searchParams }: { params: Params; sea
     app = (await getApplication(db, owner.id, id, { fresh: true })) ?? app;
   }
   const sent = (SENT_STATUSES as readonly string[]).includes(app.status);
-  const [match, resume, runs, emails, skip, limit, outreach] = await Promise.all([
+  const [match, resume, runs, emails, skip, limit, outreach, contacts, outreachOn, notes] = await Promise.all([
     getJobMatch(db, owner.id, app.job.id),
     getApplicationResume(db, app.id),
     countApplyRuns(db, app.id),
@@ -406,7 +408,12 @@ async function ApplicationDetail({ params, searchParams }: { params: Params; sea
     app.status === "skipped" ? getSkipReason(db, app.id) : null,
     getCompanyLimit(db, owner.id, app.job.company_id, new Date()),
     sent ? getHiringManager(db, owner.id, app.id) : null,
+    sent ? listApplicationContacts(db, owner.id, app.id) : [],
+    sent ? getOutreachSettings(db, owner.id).then((s) => s.hiring_manager || s.recruiter) : false,
+    sent ? notesThisMonth(db, owner.id, new Date()) : null,
   ]);
+  // People on LinkedIn (found, or still to look for) replace the draft-and-copy card; it stays when nobody was found.
+  const linkedinCard = sent && (contacts.length > 0 || (outreachOn && !app.linkedin_searched_at));
   const url = resume?.pdf_path ? await signedPdfUrl(db, resume.pdf_path).catch(() => null) : null;
   // Waiting for you in Chrome with boxes empty: answered here, the runner types them in.
   const waitingOn = app.status === "approved" && app.apply_step === "waiting_for_you"
@@ -565,7 +572,8 @@ async function ApplicationDetail({ params, searchParams }: { params: Params; sea
             tone="success"
             collapsible
           />
-          {sent && (
+          {linkedinCard && <LinkedInOutreachCard contacts={contacts} notesLeft={notes?.left ?? 0} searched={!!app.linkedin_searched_at} />}
+          {sent && !linkedinCard && (
             <HiringManager
               applicationId={app.id}
               company={app.job.company_name}

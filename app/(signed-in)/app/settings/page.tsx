@@ -14,6 +14,8 @@ import { usesLinkedInResume } from "@/server/modules/apply/linkedin-resume";
 import { FormSkeleton } from "../../_components/skeletons";
 import { HandleForm } from "./handle-form";
 import { VersionsCard } from "./versions-card";
+import { OutreachForm } from "./outreach-form";
+import { FREE_NOTES_PER_MONTH, getOutreachSettings, NOTE_MAX, notesThisMonth } from "@/server/modules/outreach/linkedin-outreach";
 import { PhoneAlerts } from "./phone-alerts";
 import { DigestForm } from "./digest-form";
 import { EmailTrackingSetting } from "./email-tracking";
@@ -206,6 +208,30 @@ async function ApplyRunnerSetting() {
   );
 }
 
+/** LinkedIn outreach after you apply: who the runner looks for, and the note and message it fills in. */
+async function LinkedInOutreachSetting() {
+  const { db, owner } = await ownerContext();
+  const [settings, notes] = await Promise.all([getOutreachSettings(db, owner.id), notesThisMonth(db, owner.id, new Date())]);
+  const on = settings.hiring_manager || settings.recruiter;
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2">
+          LinkedIn outreach after you apply <Badge variant="outline">{on ? "On" : "Off"}</Badge>
+        </CardTitle>
+        <CardDescription>
+          After an application is sent, the runner looks on LinkedIn for the people below and fills in a connection request
+          on their profile when you ask; you press Send. Once they accept, your message is ready the same way. Notes left
+          this month: {notes.left} of {FREE_NOTES_PER_MONTH}.
+        </CardDescription>
+      </CardHeader>
+      <CardContent>
+        <OutreachForm hiringManager={settings.hiring_manager} recruiter={settings.recruiter} note={settings.note} message={settings.message} noteMax={NOTE_MAX} />
+      </CardContent>
+    </Card>
+  );
+}
+
 /** Which resume LinkedIn applications send: one tailored to each job (default), or the one on LinkedIn. */
 async function LinkedInResumeSetting() {
   const { db, owner } = await ownerContext();
@@ -246,6 +272,7 @@ export default function SettingsPage() {
         <PublicPageSetting />
         <ApplyRunnerSetting />
         <LinkedInResumeSetting />
+        <LinkedInOutreachSetting />
         <VersionsCard />
       </Suspense>
     </main>

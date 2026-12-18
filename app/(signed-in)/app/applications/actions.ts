@@ -14,6 +14,7 @@ import { retryApply } from "@/server/modules/apply/apply.service";
 import { excludeCompany } from "@/server/modules/criteria/criteria.service";
 import { ensureResume, rebuildResume, redraftAnswer } from "@/server/modules/prepare/prepare.service";
 import { draftHiringManager, updateHiringManager, type HiringManagerChange } from "@/server/modules/outreach/outreach.service";
+import { actOnContact, type ContactAction } from "@/server/modules/outreach/linkedin-outreach";
 import type { FormMessageState } from "../../_components/form-message";
 
 const text = (formData: FormData, name: string) => String(formData.get(name) ?? "");
@@ -170,6 +171,22 @@ export async function updateHiringManagerAction(applicationId: string, change: H
   const { db, owner } = await ownerContext();
   try {
     await updateHiringManager(db, owner.id, applicationId, change);
+  } catch (err) {
+    if (err instanceof ValidationError) return err.message;
+    throw err;
+  }
+  refresh();
+  return null;
+}
+
+/**
+ * Does what you asked with a person to reach on LinkedIn: Fill in (the runner fills in the request or message),
+ * Send (the runner presses Send), Cancel, Skip, edits, or marks it done by hand; returns an error message or null.
+ */
+export async function linkedinContactAction(id: string, change: ContactAction): Promise<string | null> {
+  const { db, owner } = await ownerContext();
+  try {
+    await actOnContact(db, owner.id, id, change);
   } catch (err) {
     if (err instanceof ValidationError) return err.message;
     throw err;

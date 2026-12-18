@@ -2,7 +2,7 @@
 // and notes to an application's hiring manager (drafted when you ask, with a follow-up reminder once you've sent
 // one). Jobrx drafts; the user sends, on LinkedIn or by email.
 import type { Db, Row } from "@/server/db/types";
-import { check, unwrap } from "@/server/core/errors";
+import { check, maybe, unwrap } from "@/server/core/errors";
 import { ValidationError } from "@/server/core/errors";
 import type { StructuredCall } from "@/server/integrations/anthropic/claude";
 import type { InboxMail } from "@/server/integrations/email/inbox";
@@ -209,7 +209,7 @@ export const SENT_STATUSES = ["submitted", "confirmed", "responded", "interviewi
 
 /** An application's hiring-manager outreach, or null before you've asked for one. */
 export async function getHiringManager(db: Db, userId: string, applicationId: string): Promise<OutreachRow | null> {
-  return unwrap(
+  return maybe(
     await db.from("outreach").select("*").eq("user_id", userId).eq("kind", "hiring_manager").eq("application_id", applicationId).maybeSingle(),
     "read hiring manager outreach",
   );
@@ -253,7 +253,11 @@ export async function draftHiringManager(deps: { db: Db; userId: string; call: S
     follow_up_at: null,
     reminded_at: null,
   };
-  return unwrap(await db.from("outreach").upsert(row, { onConflict: "application_id" }).select("*").single(), "save hiring manager draft");
+  // (Its one-per-application index is partial, which an upsert can't name.)
+  const existing = await getHiringManager(db, userId, applicationId);
+  return existing
+    ? unwrap(await db.from("outreach").update(row).eq("id", existing.id).select("*").single(), "save hiring manager draft")
+    : unwrap(await db.from("outreach").insert(row).select("*").single(), "save hiring manager draft");
 }
 
 /** What you can change on a hiring-manager outreach. */

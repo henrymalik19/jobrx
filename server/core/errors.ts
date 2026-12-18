@@ -49,6 +49,15 @@ export function unwrap<T>(res: Result<T>, operation: string): NonNullable<T> {
 }
 
 /**
+ * Returns a query's data, or null when it found nothing (`.maybeSingle()`); throws {@link RepositoryError} when
+ * it failed.
+ */
+export function maybe<T>(res: Result<T>, operation: string): NonNullable<T> | null {
+  if (res.error) throw new RepositoryError(operation, res.error.message, res.error.code);
+  return (res.data ?? null) as NonNullable<T> | null;
+}
+
+/**
  * Throws {@link RepositoryError} when a write failed. Use for updates and
  * deletes that return no rows.
  */
