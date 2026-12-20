@@ -3,6 +3,7 @@
 //   Ashby: the public jobs-page GraphQL that its hosted application page uses
 // Lever has no public form API; its jobs are prepared as manual.
 import { z } from "zod";
+import { htmlToText } from "@/shared/text";
 import { fetchJson, fetchText, type FetchOptions } from "./http";
 import { leverDescriptionHtml, leverPosting, parseLeverForm } from "./lever-form";
 import { fetchParaformForm } from "./paraform";
@@ -185,13 +186,24 @@ const ASHBY_TYPES: Record<string, FieldType> = {
 };
 
 
+/**
+ * An Ashby field's question. A consent checkbox often has no title: its text is its one option ("By checking
+ * this box, you consent…"), else its description.
+ */
+function ashbyLabel(e: z.infer<typeof ashbyEntry>): string {
+  const title = e.field.title.trim();
+  if (title) return title;
+  const only = e.field.selectableValues?.length === 1 ? e.field.selectableValues[0].label.trim() : "";
+  return only || htmlToText(e.descriptionHtml ?? "").trim();
+}
+
 /** Parses Ashby's `ApiJobPosting` GraphQL response into a form; null when the posting is gone. */
 export function parseAshbyForm(body: unknown): ApplicationForm | null {
   const posting = ashbyResponse.parse(body).data.jobPosting;
   if (!posting) return null;
   const toQuestion = (group: FormQuestion["group"]) => (e: z.infer<typeof ashbyEntry>): FormQuestion => ({
     fieldName: e.field.path,
-    label: e.field.title.trim(),
+    label: ashbyLabel(e),
     description: e.descriptionHtml ?? null,
     required: e.isRequired ?? false,
     fieldType: ASHBY_TYPES[e.field.type] ?? "text",

@@ -1,10 +1,12 @@
 "use server";
 
 import { refresh } from "next/cache";
+import { ZodError } from "zod";
 import { ownerContext } from "@/server/auth/require-owner";
 import { catalogClient } from "@/server/db/catalog-client";
 import { ValidationError } from "@/server/core/errors";
 import { approveApplication, IllegalTransitionError, skipApplication } from "@/server/modules/applications/applications.service";
+import { answerOnce, decideMany, skipOldReady, undoSkips, type Skipped } from "@/server/modules/applications/todo-bulk";
 import type { EmailKind } from "@/server/modules/tracking/classify";
 import { dismissEmail, linkEmail } from "@/server/modules/tracking/tracking.service";
 import { setRoleChoice } from "@/server/modules/discovery/paraform-lists";
@@ -85,4 +87,49 @@ export async function recruiterMessageAction(id: string, action: "replied" | "di
   }
   refresh();
   return null;
+}
+
+/** Approves or skips the applications ticked in Ready to approve; returns a note, or an error. */
+export async function decideManyAction(ids: string[], decision: "approve" | "skip"): Promise<{ ok?: string; error?: string }> {
+  const { db, owner } = await ownerContext();
+  try {
+    const { done, failed } = await decideMany(db, catalogClient(), owner.id, ids, decision);
+    refresh();
+    const verb = decision === "approve" ? "Approved" : "Skipped";
+    const note = `${verb} ${done}.${decision === "approve" && done ? " The apply runner takes them in order." : ""}`;
+    return failed ? { ok: `${note} ${failed} had already moved on, so ${failed === 1 ? "it was" : "they were"} left as ${failed === 1 ? "it is" : "they are"}.` } : { ok: note };
+  } catch (err) {
+    if (err instanceof ZodError) return { error: err.issues[0]?.message ?? "Pick at least one." };
+    throw err;
+  }
+}
+
+/** Skips every application in Ready to approve whose posting is old; returns them, for Undo. */
+export async function skipOldAction(): Promise<Skipped[]> {
+  const { db, owner } = await ownerContext();
+  const skipped = await skipOldReady(db, owner.id, new Date());
+  refresh();
+  return skipped;
+}
+
+/** Puts the applications Skip old skipped back; returns how many came back. */
+export async function undoSkipAction(items: Skipped[]): Promise<number> {
+  const { db, owner } = await ownerContext();
+  const back = await undoSkips(db, owner.id, items);
+  refresh();
+  return back;
+}
+
+/** Answer once: answers repeated questions on every application asking them; returns a note, or an error. */
+export async function answerOnceAction(answers: { key: string; answer: string }[]): Promise<{ ok?: string; error?: string }> {
+  const { db, owner } = await ownerContext();
+  try {
+    const { answered, moved } = await answerOnce(db, catalogClient(), owner.id, answers);
+    refresh();
+    const filled = `Filled ${answered} ${answered === 1 ? "answer" : "answers"}`;
+    return { ok: moved ? `${filled}; ${moved} ${moved === 1 ? "application" : "applications"} moved to Ready to approve.` : `${filled}.` };
+  } catch (err) {
+    if (err instanceof ValidationError) return { error: err.message };
+    throw err;
+  }
 }

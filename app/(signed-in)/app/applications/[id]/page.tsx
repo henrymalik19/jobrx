@@ -30,6 +30,7 @@ import { LaneNav } from "../lane-nav";
 import { RemoteFields } from "../../applying/remote-fields";
 import { getLeftFields, getRunnerControl } from "@/server/modules/apply/runner-control";
 import { isTabId, laneHref, laneItems, laneOf, lanePosition, TABS, type TabId } from "../../todo/lanes";
+import { postedAt } from "@/server/modules/applications/todo-bulk";
 import { DecideActions, MarkAppliedButton, RebuildResumeButton, RetryApplyButton } from "../decide-actions";
 import { isResumeOutdated, recheckOpenQuestions, RESUME_STATUSES, RULES_VERSION } from "@/server/modules/prepare/prepare.service";
 import { createClaudeCaller } from "@/server/integrations/anthropic/claude";
@@ -444,7 +445,7 @@ async function ApplicationDetail({ params, searchParams }: { params: Params; sea
   const back = backLink(app.status, app.apply_note, from);
   // Opened from a To do lane: the arrows step through that lane as it is now.
   const lane: TabId | null = from === "todo" ? (isTabId(query.tab) ? query.tab : laneOf(app.status)) : null;
-  const place = lane ? lanePosition(await laneItems(db, owner.id, lane), app) : null;
+  const place = lane ? lanePosition(lane, await laneItems(db, owner.id, lane), { ...app, posted: postedAt(app) }) : null;
   if (lane) back.href = `/app/todo?tab=${lane}`;
   return (
     <div className="flex flex-col gap-6">

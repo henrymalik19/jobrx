@@ -21,6 +21,9 @@ import { listRecruiterMessages, messageWaiting } from "@/server/modules/outreach
 import { listContactsToSend, notesThisMonth } from "@/server/modules/outreach/linkedin-outreach";
 import { TodoOutreach } from "../../_components/linkedin-contacts";
 import { QuickDecide } from "./quick-decide";
+import { BulkReady, PickBox } from "./bulk-ready";
+import { AnswerOnce } from "./answer-once";
+import { canApprove, listRepeatQuestions, OLD_POSTING_DAYS, postedAt } from "@/server/modules/applications/todo-bulk";
 import { laneHref, splitLanes, TABS, type TabId } from "./lanes";
 import { TableSkeleton } from "../../_components/skeletons";
 import { SectionPicker } from "../../_components/section-picker";
@@ -205,6 +208,9 @@ async function Todo({ searchParams }: { searchParams: SearchParams }) {
   const current = asked ?? TABS.find((t) => byTab[t.id].length > 0) ?? TABS[0];
   const rows = byTab[current.id];
   const now = new Date();
+  const ready = current.id === "ready" && !special;
+  const oldCount = ready ? rows.filter((a) => Date.parse(postedAt(a)) < now.getTime() - OLD_POSTING_DAYS * 86_400_000).length : 0;
+  const repeats = current.id === "answers" && !special && rows.length > 1 ? await listRepeatQuestions(db, owner.id) : null;
 
   const sections = [
     ...TABS.map((t) => ({ href: `/app/todo?tab=${t.id}`, label: t.label, count: byTab[t.id].length })),
@@ -272,20 +278,37 @@ async function Todo({ searchParams }: { searchParams: SearchParams }) {
           {rows.length === 0 ? (
             <p className="text-sm text-muted-foreground">{current.empty}</p>
           ) : (
+            <>
+            {repeats && repeats.questions.length > 0 && (
+              <div className="mb-4 shrink-0 border-b pb-4 md:max-h-[50%] md:overflow-auto">
+                <AnswerOnce
+                  questions={repeats.questions.map((q) => ({ key: q.key, question: q.question, fieldType: q.fieldType, options: q.options, apps: new Set(q.rows.map((r) => r.applicationId)).size }))}
+                  needs={repeats.needs}
+                />
+              </div>
+            )}
+            {ready ? (
+              <BulkReady rows={rows.length} oldCount={oldCount} oldDays={OLD_POSTING_DAYS}>
             <Table containerClassName={scrollingTable.container} className={cardsOnPhone.table}>
               <TableHeader className={scrollingTable.header}>
                 <TableRow>
+                  {ready && <TableHead className="w-8"><span className="sr-only">Select</span></TableHead>}
                   <TableHead className="text-right">Score</TableHead>
                   <TableHead>Job</TableHead>
                   <TableHead>{current.id === "ready" ? "To look at" : "What it needs"}</TableHead>
                   <TableHead>Salary</TableHead>
-                  <TableHead>Prepared</TableHead>
+                  <TableHead>{ready ? "Posted" : "Prepared"}</TableHead>
                   <TableHead><span className="sr-only">Approve or skip</span></TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {rows.map((a) => (
                   <TableRow key={a.id} className="transition-opacity has-[[data-decided]]:opacity-50">
+                    {ready && (
+                      <TableCell className="w-8 align-top max-md:order-first">
+                        <PickBox id={a.id} job={`${a.job.title} at ${a.job.company_name}`} approvable={canApprove(a)} />
+                      </TableCell>
+                    )}
                     <TableCell className="text-right align-top max-md:order-2" data-label={a.score != null ? "Match" : undefined}>
                       {a.score != null ? <Badge className="tabular-nums">{a.score}</Badge> : <span className="text-muted-foreground max-md:hidden">—</span>}
                     </TableCell>
@@ -298,15 +321,60 @@ async function Todo({ searchParams }: { searchParams: SearchParams }) {
                     </TableCell>
                     <TableCell className={cn("max-w-md whitespace-normal align-top text-sm max-md:order-1", cardsOnPhone.full)}><Needs tab={current.id} app={a} /></TableCell>
                     <TableCell className={cn("align-top tabular-nums max-md:order-3", cardsOnPhone.meta)} data-label="Salary">{formatSalary(a.job.salary_min, a.job.salary_max, a.job.salary_currency) || "—"}</TableCell>
-                    <TableCell className={cn("align-top text-muted-foreground max-md:order-4", cardsOnPhone.meta)} data-label="Prepared">{a.prepared_at ? ago(a.prepared_at, now) : "—"}</TableCell>
+                    <TableCell className={cn("align-top text-muted-foreground max-md:order-4", cardsOnPhone.meta)} data-label={ready ? "Posted" : "Prepared"}>{ready ? ago(postedAt(a), now) : a.prepared_at ? ago(a.prepared_at, now) : "—"}</TableCell>
                     <TableCell className="text-right align-top max-md:order-last max-md:ml-auto">
                       {/* Same rule as Approve on its page: a manual one the runner wrote a note on is yours to apply. */}
-                      <QuickDecide applicationId={a.id} job={`${a.job.title} at ${a.job.company_name}`} canApprove={a.status === "queued" || (a.status === "manual" && a.apply_note == null)} />
+                      <QuickDecide applicationId={a.id} job={`${a.job.title} at ${a.job.company_name}`} canApprove={canApprove(a)} />
                     </TableCell>
                   </TableRow>
                 ))}
               </TableBody>
             </Table>
+              </BulkReady>
+            ) : (
+            <Table containerClassName={scrollingTable.container} className={cardsOnPhone.table}>
+              <TableHeader className={scrollingTable.header}>
+                <TableRow>
+                  {ready && <TableHead className="w-8"><span className="sr-only">Select</span></TableHead>}
+                  <TableHead className="text-right">Score</TableHead>
+                  <TableHead>Job</TableHead>
+                  <TableHead>{current.id === "ready" ? "To look at" : "What it needs"}</TableHead>
+                  <TableHead>Salary</TableHead>
+                  <TableHead>{ready ? "Posted" : "Prepared"}</TableHead>
+                  <TableHead><span className="sr-only">Approve or skip</span></TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {rows.map((a) => (
+                  <TableRow key={a.id} className="transition-opacity has-[[data-decided]]:opacity-50">
+                    {ready && (
+                      <TableCell className="w-8 align-top max-md:order-first">
+                        <PickBox id={a.id} job={`${a.job.title} at ${a.job.company_name}`} approvable={canApprove(a)} />
+                      </TableCell>
+                    )}
+                    <TableCell className="text-right align-top max-md:order-2" data-label={a.score != null ? "Match" : undefined}>
+                      {a.score != null ? <Badge className="tabular-nums">{a.score}</Badge> : <span className="text-muted-foreground max-md:hidden">—</span>}
+                    </TableCell>
+                    <TableCell className={cn("max-w-xs whitespace-normal align-top", cardsOnPhone.first)}>
+                      <Link href={laneHref(a.id, current.id)} className="font-medium hover:underline">{a.job.title}</Link>
+                      <div className="flex flex-wrap items-center gap-x-2 text-sm text-muted-foreground">
+                        {a.job.company_name}{a.job.location ? ` · ${a.job.location}` : ""}
+                        <SiteBadge source={a.job.source} />
+                      </div>
+                    </TableCell>
+                    <TableCell className={cn("max-w-md whitespace-normal align-top text-sm max-md:order-1", cardsOnPhone.full)}><Needs tab={current.id} app={a} /></TableCell>
+                    <TableCell className={cn("align-top tabular-nums max-md:order-3", cardsOnPhone.meta)} data-label="Salary">{formatSalary(a.job.salary_min, a.job.salary_max, a.job.salary_currency) || "—"}</TableCell>
+                    <TableCell className={cn("align-top text-muted-foreground max-md:order-4", cardsOnPhone.meta)} data-label={ready ? "Posted" : "Prepared"}>{ready ? ago(postedAt(a), now) : a.prepared_at ? ago(a.prepared_at, now) : "—"}</TableCell>
+                    <TableCell className="text-right align-top max-md:order-last max-md:ml-auto">
+                      {/* Same rule as Approve on its page: a manual one the runner wrote a note on is yours to apply. */}
+                      <QuickDecide applicationId={a.id} job={`${a.job.title} at ${a.job.company_name}`} canApprove={canApprove(a)} />
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+            )}
+            </>
           )}
         </CardContent>
       </Card>

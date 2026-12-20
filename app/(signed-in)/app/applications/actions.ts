@@ -7,6 +7,7 @@ import { ownerContext } from "@/server/auth/require-owner";
 import { catalogClient } from "@/server/db/catalog-client";
 import type { Db } from "@/server/db/types";
 import { isTabId, laneHref, laneItems, lanePosition, type TabId } from "../todo/lanes";
+import { postedAt } from "@/server/modules/applications/todo-bulk";
 import { createClaudeCaller, DRAFTING_MODEL } from "@/server/integrations/anthropic/claude";
 import { ValidationError } from "@/server/core/errors";
 import { answerQuestions, approveApplication, getApplication, IllegalTransitionError, moveApplication, skipApplication } from "@/server/modules/applications/applications.service";
@@ -44,7 +45,7 @@ export async function answerQuestionsAction(_prev: FormMessageState, formData: F
 /** After deciding on an application opened from a To do lane: the one after where it stood, as the lane is now, else the lane. */
 async function nextInLane(db: Db, userId: string, lane: TabId, applicationId: string): Promise<string> {
   const app = await getApplication(db, userId, applicationId, { fresh: true });
-  const next = app ? lanePosition(await laneItems(db, userId, lane), app).next : null;
+  const next = app ? lanePosition(lane, await laneItems(db, userId, lane), { ...app, posted: postedAt(app) }).next : null;
   return next ? laneHref(next, lane) : `/app/todo?tab=${lane}`;
 }
 

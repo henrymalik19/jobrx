@@ -112,6 +112,19 @@ describe("parseAshbyForm", () => {
     expect(form.questions[4].options[0].decline).toBe(true);
   });
 
+  it("names an untitled consent checkbox by its one option, else its description", () => {
+    const entry = (title: string, values: { label: string; value: string }[], descriptionHtml: string | null) => ({
+      isRequired: true, descriptionHtml, field: { path: title || "c", title, type: "MultiValueSelect", selectableValues: values },
+    });
+    const consent = "By checking this box, you consent to the collection of your personal data.";
+    const body = { data: { jobPosting: { applicationForm: { sections: [{ fieldEntries: [
+      entry("", [{ label: consent, value: consent }], null),
+      entry("", [{ label: "A", value: "a" }, { label: "B", value: "b" }], "<p>I agree to the <b>privacy notice</b></p>"),
+      entry("Pick one", [{ label: "A", value: "a" }], null),
+    ] }] } } } };
+    expect(parseAshbyForm(body)!.questions.map((q) => q.label)).toEqual([consent, "I agree to the privacy notice", "Pick one"]);
+  });
+
   it("returns null when the posting is gone", () => {
     expect(parseAshbyForm({ data: { jobPosting: null } })).toBeNull();
   });
