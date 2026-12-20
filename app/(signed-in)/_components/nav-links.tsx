@@ -1,6 +1,6 @@
 "use client";
 
-import { Briefcase, Building2, ClipboardCheck, HeartPulse, LayoutDashboard, ScrollText, Users, Send, Settings, SlidersHorizontal, UserRound } from "lucide-react";
+import { Briefcase, ChartNoAxesColumn, Building2, ClipboardCheck, HeartPulse, LayoutDashboard, ScrollText, Users, Send, Settings, SlidersHorizontal, UserRound } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { cn } from "@/shared/cn";
@@ -12,6 +12,7 @@ const SECTIONS = [
       { href: "/app", label: "Overview", icon: LayoutDashboard },
       { href: "/app/todo", label: "To do", icon: ClipboardCheck },
       { href: "/app/applying", label: "Applying", icon: Send },
+      { href: "/app/results", label: "Results", icon: ChartNoAxesColumn },
       { href: "/app/jobs", label: "Jobs", icon: Briefcase },
       { href: "/app/search", label: "Search", icon: SlidersHorizontal },
       { href: "/app/profile", label: "Profile", icon: UserRound },
