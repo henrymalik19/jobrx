@@ -8,6 +8,7 @@
 // per-job failures are recorded and shown on Health.
 import { createServiceClient } from "@/server/db/service-client";
 import { runDiscover } from "@/server/modules/discovery/discovery.service";
+import { cleanUpJobs } from "@/server/modules/jobs/job-cleanup";
 import { parseWorkerEnv } from "@/shared/env";
 import { match, notify, prepare, runStages, trackEmail } from "./stages";
 
@@ -15,6 +16,8 @@ async function main() {
   const db = createServiceClient(parseWorkerEnv(process.env));
   const discovered = await runDiscover({ db, log: (line) => console.log(line) });
   console.log(JSON.stringify({ stage: "discover", ok: true, counts: discovered.counts }));
+  const cleaned = await cleanUpJobs({ db, log: (line) => console.log(line) }).catch((err) => console.log(`clean up jobs: ${err instanceof Error ? err.message : String(err)}`));
+  if (cleaned) console.log(JSON.stringify({ stage: "cleanup", checked: cleaned.checked, gone: cleaned.gone, old: cleaned.old, closed: cleaned.closed }));
   if (!(await runStages(db, [match, prepare(), trackEmail, notify]))) process.exitCode = 1;
 }
 
