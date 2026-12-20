@@ -3,6 +3,7 @@
 // gets your connection request (with your note while you have notes left this month) and, once they've accepted,
 // your message. The runner only fills these in on their profile: you press Send, in Chrome or from the app. Nobody
 // is reached twice.
+import { isPlaceholder, type PlaceholderKey } from "@/shared/outreach-placeholders";
 import { z } from "zod";
 import type { Db, Row } from "@/server/db/types";
 import { check, maybe, unwrap, ValidationError } from "@/server/core/errors";
@@ -73,12 +74,12 @@ export async function saveOutreachSettings(db: Db, userId: string, input: Outrea
   await putUserSetting(db, userId, OUTREACH_SETTING, { hiring_manager: input.hiring_manager, recruiter: input.recruiter, note, message });
 }
 
-/** The words filled into a note or message: {first_name}, {role}, {company}, {years}, {my_name}. */
-export type TemplateWords = { first_name: string; role: string; company: string; years: string; my_name: string };
+/** The words filled into a note or message: one for each placeholder in shared/outreach-placeholders. */
+export type TemplateWords = Record<PlaceholderKey, string>;
 
 /** A note or message with its {words} filled in (an unknown {word} is left as it is). */
 export function fillTemplate(template: string, words: TemplateWords): string {
-  return template.replace(/\{(\w+)\}/g, (all, key: string) => (key in words ? words[key as keyof TemplateWords] : all)).replace(/[ \t]+/g, " ").trim();
+  return template.replace(/\{(\w+)\}/g, (all, key: string) => (isPlaceholder(key) ? words[key] : all)).replace(/[ \t]+/g, " ").trim();
 }
 
 /** Your note filled in for one person, within {@link NOTE_MAX}: the short note when yours runs over. */

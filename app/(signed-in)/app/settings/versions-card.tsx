@@ -8,6 +8,7 @@ import { listRunnerStatuses, MAX_RUNNERS, runnerRunning, type RunnerStatus } fro
 import { ago } from "@/shared/format";
 import { APP_VERSION, shortSha } from "@/shared/version";
 import { TONE_BADGE } from "../../_components/status";
+import { LiveRefresh } from "../../_components/live-refresh";
 import { RunnerSwitch } from "./runner-switch";
 
 const COMMITS = "https://github.com/henrymalik19/jobrx/commit/";
@@ -88,8 +89,12 @@ export async function VersionsCard() {
   const [all, latest, admin, control] = await Promise.all([listRunnerStatuses(db, owner.id, now), latestDesktopVersion(), isAdmin(db, owner.id), getRunnerControl(db, owner.id)]);
   const runners = all.filter((r) => runnerRunning(r, now) || now.getTime() - new Date(r.seenAt).getTime() < 86_400_000);
   const runningCount = runners.filter((r) => runnerRunning(r, now)).length;
+  const offHere = (r: RunnerStatus) => !!r.runnerId && control.off.includes(r.runnerId);
+  // A runner still turning off or on: look again until it has (it reports within a few seconds, up to a minute).
+  const switching = runners.some((r) => runnerRunning(r, now) && offHere(r) !== !!r.off);
   return (
     <Card>
+      {switching && <LiveRefresh everyMs={3000} />}
       <CardHeader>
         <CardTitle>Versions</CardTitle>
         {admin ? (
@@ -112,7 +117,7 @@ export async function VersionsCard() {
       </CardHeader>
       <CardContent className="grid gap-4 sm:grid-cols-2">
         {runners.length ? (
-          runners.map((r) => <RunnerBox key={r.runnerId ?? "older"} runner={r} latest={latest} now={now} off={!!r.runnerId && control.off.includes(r.runnerId)} />)
+          runners.map((r) => <RunnerBox key={r.runnerId ?? "older"} runner={r} latest={latest} now={now} off={offHere(r)} />)
         ) : (
           <div className="flex min-w-0 flex-col gap-1.5 rounded-lg border p-3">
             <span className="text-sm font-medium">Apply runner</span>
