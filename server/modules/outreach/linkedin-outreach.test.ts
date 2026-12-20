@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_MESSAGE, DEFAULT_NOTE, fillTemplate, firstName, monthOf, NOTE_MAX, noteFor, personKey } from "./linkedin-outreach";
 
-const words = { first_name: "Dana", role: "Senior Backend Engineer", company: "Teamsnap", years: "10", my_name: "Malik" };
+const words = { first_name: "Dana", role: "Senior Backend Engineer", company: "Teamsnap", years: "10", my_name: "Malik", days: "9" };
 
 describe("LinkedIn outreach text", () => {
   it("fills in the words, leaving an unknown one as it is", () => {

@@ -5,6 +5,7 @@ export const PLACEHOLDERS = [
   { key: "company", about: "the company" },
   { key: "years", about: "your years of experience" },
   { key: "my_name", about: "your name" },
+  { key: "days", about: "days since you applied" },
 ] as const;
 
 /** A placeholder's name. */

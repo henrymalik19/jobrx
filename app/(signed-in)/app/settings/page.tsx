@@ -226,7 +226,16 @@ async function LinkedInOutreachSetting() {
         </CardDescription>
       </CardHeader>
       <CardContent>
-        <OutreachForm hiringManager={settings.hiring_manager} recruiter={settings.recruiter} note={settings.note} message={settings.message} noteMax={NOTE_MAX} />
+        <OutreachForm
+          hiringManager={settings.hiring_manager}
+          recruiter={settings.recruiter}
+          note={settings.note}
+          message={settings.message}
+          followUpNote={settings.follow_up_note}
+          followUpMessage={settings.follow_up_message}
+          followUpDays={settings.follow_up_days}
+          noteMax={NOTE_MAX}
+        />
       </CardContent>
     </Card>
   );

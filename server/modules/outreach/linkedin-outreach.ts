@@ -30,8 +30,8 @@ export const NOTE_MAX = 200;
 export const MESSAGE_MAX = 1000;
 /** Applications looked up on LinkedIn a day, at most (each is two people searches). */
 export const SEARCHES_PER_DAY = 8;
-/** How recent a sent application is still worth reaching out about. */
-const RECENT_DAYS = 14;
+/** How recent a sent application is still worth reaching out about: as long as it can still be followed up. */
+const RECENT_DAYS = 21;
 /** How sure Claude must be about a person to reach them. */
 const MIN_CONFIDENCE = 0.6;
 /** How long a request filled in on their profile waits for Send before it's put back. */
@@ -44,6 +44,12 @@ export const NOTES_OUT_SETTING = "linkedin_notes_out";
 
 export const DEFAULT_NOTE = "Hi {first_name}, I just applied for the {role} role at {company}. I've spent {years} years building software and would love to connect. – {my_name}";
 export const DEFAULT_MESSAGE = "Thanks for connecting, {first_name}. I applied for the {role} role at {company} and wanted to say hello. Happy to share more about my background if it helps. – {my_name}";
+export const DEFAULT_FOLLOW_UP_NOTE = "Hi {first_name}, I applied for {role} at {company} {days} days ago and wanted to follow up. Happy to share more. – {my_name}";
+export const DEFAULT_FOLLOW_UP_MESSAGE = "Hi {first_name}, following up on my application for the {role} role at {company}. I'd love to talk about how I could help the team. Thanks! – {my_name}";
+/** Follow up once an application has heard nothing for this many days (a setting)… */
+export const FOLLOW_UP_DAYS = 7;
+/** …and until this many: later, a follow-up rarely helps. */
+export const FOLLOW_UP_UNTIL_DAYS = 21;
 /** A shorter note for when yours runs past {@link NOTE_MAX} with someone's long name or title. */
 const SHORT_NOTE = "Hi {first_name}, I just applied for the {role} role at {company} and would love to connect. – {my_name}";
 
@@ -53,6 +59,9 @@ export const outreachSettingsSchema = z.object({
   recruiter: z.boolean().default(false),
   note: z.string().max(NOTE_MAX + 100).default(DEFAULT_NOTE),
   message: z.string().max(MESSAGE_MAX).default(DEFAULT_MESSAGE),
+  follow_up_note: z.string().max(NOTE_MAX + 100).default(DEFAULT_FOLLOW_UP_NOTE),
+  follow_up_message: z.string().max(MESSAGE_MAX).default(DEFAULT_FOLLOW_UP_MESSAGE),
+  follow_up_days: z.number().int().min(3).max(FOLLOW_UP_UNTIL_DAYS - 1).default(FOLLOW_UP_DAYS),
 });
 /** {@link outreachSettingsSchema}'s type. */
 export type OutreachSettings = z.infer<typeof outreachSettingsSchema>;
@@ -64,14 +73,27 @@ export async function getOutreachSettings(db: Db, userId: string): Promise<Outre
 }
 
 /** Saves your outreach choices. */
-export async function saveOutreachSettings(db: Db, userId: string, input: OutreachSettings): Promise<void> {
+export async function saveOutreachSettings(db: Db, userId: string, given: z.input<typeof outreachSettingsSchema>): Promise<void> {
+  // Follow-ups left out keep their defaults.
+  const input: OutreachSettings = { ...outreachSettingsSchema.parse({}), ...Object.fromEntries(Object.entries(given).filter(([, v]) => v !== undefined)) };
   const note = input.note.trim();
   const message = input.message.trim();
   if (!note) throw new ValidationError("Write a connection note.");
   if (!message) throw new ValidationError("Write the message for once they accept.");
   if (note.length > NOTE_MAX + 100) throw new ValidationError(`Keep the note short: LinkedIn allows ${NOTE_MAX} characters once it's filled in.`);
   if (message.length > MESSAGE_MAX) throw new ValidationError(`Keep the message under ${MESSAGE_MAX} characters.`);
-  await putUserSetting(db, userId, OUTREACH_SETTING, { hiring_manager: input.hiring_manager, recruiter: input.recruiter, note, message });
+  const followUpNote = input.follow_up_note.trim();
+  const followUpMessage = input.follow_up_message.trim();
+  if (!followUpNote) throw new ValidationError("Write a follow-up note.");
+  if (!followUpMessage) throw new ValidationError("Write the follow-up message.");
+  if (followUpNote.length > NOTE_MAX + 100) throw new ValidationError(`Keep the follow-up note short: LinkedIn allows ${NOTE_MAX} characters once it's filled in.`);
+  if (followUpMessage.length > MESSAGE_MAX) throw new ValidationError(`Keep the follow-up message under ${MESSAGE_MAX} characters.`);
+  const days = Number(input.follow_up_days);
+  if (!Number.isInteger(days) || days < 3 || days >= FOLLOW_UP_UNTIL_DAYS) throw new ValidationError(`Follow up after 3 to ${FOLLOW_UP_UNTIL_DAYS - 1} days.`);
+  await putUserSetting(db, userId, OUTREACH_SETTING, {
+    hiring_manager: input.hiring_manager, recruiter: input.recruiter, note, message,
+    follow_up_note: followUpNote, follow_up_message: followUpMessage, follow_up_days: days,
+  });
 }
 
 /** The words filled into a note or message: one for each placeholder in shared/outreach-placeholders. */
@@ -180,7 +202,7 @@ export async function savePeople(
 ): Promise<OutreachRow[]> {
   const { db, userId, now = () => new Date() } = deps;
   const app = maybe(
-    await db.from("applications").select("id, status, linkedin_searched_at, jobs!inner(title, company_name, description_md)").eq("user_id", userId).eq("id", applicationId).maybeSingle(),
+    await db.from("applications").select("id, status, submitted_at, last_status_at, linkedin_searched_at, jobs!inner(title, company_name, description_md)").eq("user_id", userId).eq("id", applicationId).maybeSingle(),
     "read application",
   );
   if (!app) throw new ValidationError("That application isn't yours or is gone.");
@@ -217,6 +239,9 @@ export async function savePeople(
   const profile = await loadProfileData(db, userId);
   const myName = profile.profile.preferred_name || profile.profile.first_name || "";
   const years = String(Math.max(1, Math.round(totalYears(profile, now()))));
+  // Found once it has heard nothing for a while: what they get is your follow-up.
+  const days = Math.floor((now().getTime() - Date.parse(app.submitted_at ?? app.last_status_at)) / 86_400_000);
+  const followUp = days >= settings.follow_up_days;
   const picked = new Set<number>();
   const rows = (["hiring_manager", "recruiter"] as const).flatMap((role) => {
     const pick = res.output![role];
@@ -225,7 +250,7 @@ export async function savePeople(
     if (!person) return [];
     picked.add(pick.index);
     const name = pick.name.trim().slice(0, 120) || person.text.split("\n")[0].trim().slice(0, 120);
-    const words: TemplateWords = { first_name: firstName(name), role: job.title, company: job.company_name, years, my_name: myName };
+    const words: TemplateWords = { first_name: firstName(name), role: job.title, company: job.company_name, years, my_name: myName, days: String(days) };
     return [{
       user_id: userId,
       kind: "linkedin_contact",
@@ -238,8 +263,9 @@ export async function savePeople(
       person_key: person.key,
       link_url: profileUrl(person.key),
       reason: pick.reason.trim().slice(0, 300) || null,
-      draft: noteFor(settings.note, words),
-      message_draft: fillTemplate(settings.message, words).slice(0, MESSAGE_MAX),
+      draft: noteFor(followUp ? settings.follow_up_note : settings.note, words),
+      message_draft: fillTemplate(followUp ? settings.follow_up_message : settings.message, words).slice(0, MESSAGE_MAX),
+      follow_up: followUp,
       status: "new",
     }];
   });
@@ -276,10 +302,10 @@ export async function listApplicationContacts(db: Db, userId: string, applicatio
   return rows as LinkedInContact[];
 }
 
-/** What's waiting on you: requests to send, messages to send once accepted, and ones filled in waiting for Send. */
+/** What's waiting on you: requests to send, messages to send once accepted, and ones filled in waiting for Send. Follow-ups are on their own lane. */
 export async function listContactsToSend(db: Db, userId: string): Promise<LinkedInContact[]> {
   const rows = unwrap(
-    await db.from("outreach").select(CONTACT_COLUMNS).eq("user_id", userId).eq("kind", "linkedin_contact").in("status", ["new", "accepted"]).order("created_at", { ascending: false }).limit(50),
+    await db.from("outreach").select(CONTACT_COLUMNS).eq("user_id", userId).eq("kind", "linkedin_contact").in("status", ["new", "accepted"]).eq("follow_up", false).order("created_at", { ascending: false }).limit(50),
     "list LinkedIn outreach to send",
   );
   return rows as LinkedInContact[];
@@ -347,6 +373,16 @@ export async function actOnContact(db: Db, userId: string, id: string, change: C
     }
   }
   check(await db.from("outreach").update(update).eq("id", id).eq("user_id", userId), "update contact");
+  if (change.action === "sent") await recordFollowUp(db, row, at);
+}
+
+/** A follow-up that went out: its application is followed up. */
+async function recordFollowUp(db: Db, row: OutreachRow, at: string): Promise<void> {
+  if (!row.follow_up || !row.application_id) return;
+  check(
+    await db.from("applications").update({ follow_up: "sent", follow_up_at: at }).eq("id", row.application_id).eq("user_id", row.user_id),
+    "record follow-up",
+  );
 }
 
 // ---- The runner's side ----
@@ -394,6 +430,7 @@ export async function contactOutcome(db: Db, userId: string, id: string, outcome
   } else if (row.status === "accepted") update = { status: "messaged", messaged_at: at, runner_step: null, runner_step_at: null, runner_note: null };
   else update = { status: "requested", sent_at: at, with_note: outcome.withNote, runner_step: null, runner_step_at: null, runner_note: null };
   check(await db.from("outreach").update(update).eq("id", id).eq("user_id", userId), "save contact outcome");
+  if (outcome.kind === "sent") await recordFollowUp(db, row, at);
 }
 
 /** The runner's side: LinkedIn said you have no notes left this month. */

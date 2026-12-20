@@ -9,7 +9,7 @@ import { setLinkedInResume } from "@/server/modules/apply/linkedin-resume";
 import { setRunnerOff } from "@/server/modules/apply/runner-control";
 import { removePushSubscription, savePushSubscription, sendPush, type BrowserSubscription } from "@/server/modules/notifications/push";
 import { setDigestSettings } from "@/server/modules/notifications/notifications.service";
-import { saveOutreachSettings } from "@/server/modules/outreach/linkedin-outreach";
+import { FOLLOW_UP_DAYS, saveOutreachSettings } from "@/server/modules/outreach/linkedin-outreach";
 import { sendForwardingTest } from "@/server/modules/inbound/inbound.service";
 import { appMailer } from "@/server/integrations/email/app-mail";
 import { createServiceClient } from "@/server/db/service-client";
@@ -135,6 +135,9 @@ export async function setOutreachAction(_prev: OutreachState, formData: FormData
       recruiter: formData.get("recruiter") === "on",
       note: String(formData.get("note") ?? ""),
       message: String(formData.get("message") ?? ""),
+      follow_up_note: String(formData.get("follow_up_note") ?? ""),
+      follow_up_message: String(formData.get("follow_up_message") ?? ""),
+      follow_up_days: Number(formData.get("follow_up_days") ?? FOLLOW_UP_DAYS),
     });
     refresh();
     return { saved: true };

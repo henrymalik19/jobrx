@@ -7,6 +7,8 @@ import { catalogClient } from "@/server/db/catalog-client";
 import { ValidationError } from "@/server/core/errors";
 import { approveApplication, IllegalTransitionError, skipApplication } from "@/server/modules/applications/applications.service";
 import { answerOnce, decideMany, skipOldReady, undoSkips, type Skipped } from "@/server/modules/applications/todo-bulk";
+import { fillFollowUp, markFollowUp } from "@/server/modules/outreach/follow-ups";
+import { actOnContact } from "@/server/modules/outreach/linkedin-outreach";
 import type { EmailKind } from "@/server/modules/tracking/classify";
 import { dismissEmail, linkEmail } from "@/server/modules/tracking/tracking.service";
 import { setRoleChoice } from "@/server/modules/discovery/paraform-lists";
@@ -132,4 +134,43 @@ export async function answerOnceAction(answers: { key: string; answer: string }[
     if (err instanceof ValidationError) return { error: err.message };
     throw err;
   }
+}
+
+/** Follow up: the runner fills in your follow-up (as you left it) on their profile; returns an error message or null. */
+export async function followUpFillAction(contactId: string, text: string): Promise<string | null> {
+  const { db, owner } = await ownerContext();
+  try {
+    await fillFollowUp(db, owner.id, contactId, text);
+  } catch (err) {
+    if (err instanceof ValidationError) return err.message;
+    throw err;
+  }
+  refresh();
+  return null;
+}
+
+/** Follow up: you sent it yourself, or pass on this application; returns an error message or null. */
+export async function followUpMarkAction(applicationId: string, outcome: "sent" | "skipped", contactId?: string): Promise<string | null> {
+  const { db, owner } = await ownerContext();
+  try {
+    await markFollowUp(db, owner.id, applicationId, outcome, contactId);
+  } catch (err) {
+    if (err instanceof ValidationError) return err.message;
+    throw err;
+  }
+  refresh();
+  return null;
+}
+
+/** Follow up: presses Send on what the runner filled in, or takes it back; returns an error message or null. */
+export async function followUpRunnerAction(contactId: string, action: "send" | "cancel"): Promise<string | null> {
+  const { db, owner } = await ownerContext();
+  try {
+    await actOnContact(db, owner.id, contactId, { action });
+  } catch (err) {
+    if (err instanceof ValidationError) return err.message;
+    throw err;
+  }
+  refresh();
+  return null;
 }

@@ -77,7 +77,8 @@ test("highlights the outreach placeholders: green when filled in, red with a war
   await note.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(3, 3));
   await card.getByRole("button", { name: "{first_name}" }).click();
   await expect(note).toHaveValue("Hi {first_name}, I applied.");
-  await expect(card.getByText(/About \d+ of 200 characters once filled in\./)).toBeVisible();
+  // The connection note's count (the follow-up note has its own below it).
+  await expect(card.getByText(/About \d+ of 200 characters once filled in\./).first()).toHaveText("About 19 of 200 characters once filled in.");
   await note.fill("Hi {first_name}, {team}");
   if (process.env.E2E_SHOTS) await card.screenshot({ path: `${process.env.E2E_SHOTS}/settings-outreach.png` });
 });

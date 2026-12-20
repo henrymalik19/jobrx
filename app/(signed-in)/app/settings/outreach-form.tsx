@@ -8,7 +8,7 @@ import { PLACEHOLDERS, placeholderParts, unknownPlaceholders, isPlaceholder } fr
 import { setOutreachAction, type OutreachState } from "./actions";
 
 /** Typical words, to say about how long a note is once it's filled in for someone. */
-const SAMPLE: Record<string, string> = { first_name: "Dana", role: "Senior Software Engineer", company: "Teamsnap", years: "10", my_name: "Malik" };
+const SAMPLE: Record<string, string> = { first_name: "Dana", role: "Senior Software Engineer", company: "Teamsnap", years: "10", my_name: "Malik", days: "9" };
 const filledLength = (text: string) => text.replace(/\{([^{}\n]*)\}/g, (all, key: string) => (isPlaceholder(key) ? SAMPLE[key] : all)).replace(/[ \t]+/g, " ").trim().length;
 
 /**
@@ -70,21 +70,38 @@ function PlaceholderText({ id, name, value, onChange, rows, boxRef, onFocus }: {
   );
 }
 
-/** LinkedIn outreach after you apply: who to look for, your connection note and the message once they accept. */
-export function OutreachForm({ hiringManager, recruiter, note, message, noteMax }: { hiringManager: boolean; recruiter: boolean; note: string; message: string; noteMax: number }) {
+type Box = "note" | "message" | "followNote" | "followMessage";
+
+/**
+ * LinkedIn outreach after you apply: who to look for, your connection note and the message once they accept, and
+ * your follow-up (a note, or a message once connected) for applications that heard nothing for a while.
+ */
+export function OutreachForm({ hiringManager, recruiter, note, message, followUpNote, followUpMessage, followUpDays, noteMax }: {
+  hiringManager: boolean;
+  recruiter: boolean;
+  note: string;
+  message: string;
+  followUpNote: string;
+  followUpMessage: string;
+  followUpDays: number;
+  noteMax: number;
+}) {
   const [state, action, pending] = useActionState<OutreachState, FormData>(setOutreachAction, {});
-  const [noteText, setNoteText] = useState(note);
-  const [messageText, setMessageText] = useState(message);
+  const [texts, setTexts] = useState<Record<Box, string>>({ note, message, followNote: followUpNote, followMessage: followUpMessage });
   const noteBox = useRef<HTMLTextAreaElement>(null);
   const messageBox = useRef<HTMLTextAreaElement>(null);
+  const followNoteBox = useRef<HTMLTextAreaElement>(null);
+  const followMessageBox = useRef<HTMLTextAreaElement>(null);
+  const setText = (b: Box) => (v: string) => setTexts((t) => ({ ...t, [b]: v }));
   // Where Insert puts a placeholder: the box you were last in (the note to begin with).
-  const [last, setLast] = useState<"note" | "message">("note");
-  const length = filledLength(noteText);
+  const [last, setLast] = useState<Box>("note");
+  const length = filledLength(texts.note);
+  const followLength = filledLength(texts.followNote);
 
   const insert = (key: string) => {
-    const box = (last === "note" ? noteBox : messageBox).current;
-    const set = last === "note" ? setNoteText : setMessageText;
-    const text = last === "note" ? noteText : messageText;
+    const box = { note: noteBox, message: messageBox, followNote: followNoteBox, followMessage: followMessageBox }[last].current;
+    const set = setText(last);
+    const text = texts[last];
     const word = `{${key}}`;
     const start = box?.selectionStart ?? text.length;
     const end = box?.selectionEnd ?? start;
@@ -110,7 +127,7 @@ export function OutreachForm({ hiringManager, recruiter, note, message, noteMax 
         <p className="text-muted-foreground">
           Used while you have notes left (5 a month on a free account); after that, requests go without one.
         </p>
-        <PlaceholderText id="outreach-note" name="note" rows={3} value={noteText} onChange={setNoteText} boxRef={noteBox} onFocus={() => setLast("note")} />
+        <PlaceholderText id="outreach-note" name="note" rows={3} value={texts.note} onChange={setText("note")} boxRef={noteBox} onFocus={() => setLast("note")} />
         <p className={cn("text-xs", length > noteMax ? "text-destructive" : "text-muted-foreground")}>
           About {length} of {noteMax} characters once filled in
           {length > noteMax ? "; when it runs over for someone, a shorter note goes instead." : "."}
@@ -118,8 +135,28 @@ export function OutreachForm({ hiringManager, recruiter, note, message, noteMax 
       </div>
       <div className="flex flex-col gap-1.5">
         <label htmlFor="outreach-message" className="font-medium">Message once they accept</label>
-        <PlaceholderText id="outreach-message" name="message" rows={4} value={messageText} onChange={setMessageText} boxRef={messageBox} onFocus={() => setLast("message")} />
+        <PlaceholderText id="outreach-message" name="message" rows={4} value={texts.message} onChange={setText("message")} boxRef={messageBox} onFocus={() => setLast("message")} />
       </div>
+      <div className="flex flex-col gap-1.5">
+        <label htmlFor="outreach-follow-note" className="font-medium">Follow-up note</label>
+        <p className="text-muted-foreground">
+          For applications with no reply after the days below, to someone you aren&apos;t connected with yet. They show on To do, Follow up.
+        </p>
+        <PlaceholderText id="outreach-follow-note" name="follow_up_note" rows={3} value={texts.followNote} onChange={setText("followNote")} boxRef={followNoteBox} onFocus={() => setLast("followNote")} />
+        <p className={cn("text-xs", followLength > noteMax ? "text-destructive" : "text-muted-foreground")}>
+          About {followLength} of {noteMax} characters once filled in{followLength > noteMax ? "; when it runs over for someone, a shorter note goes instead." : "."}
+        </p>
+      </div>
+      <div className="flex flex-col gap-1.5">
+        <label htmlFor="outreach-follow-message" className="font-medium">Follow-up message</label>
+        <p className="text-muted-foreground">To someone already connected with you.</p>
+        <PlaceholderText id="outreach-follow-message" name="follow_up_message" rows={3} value={texts.followMessage} onChange={setText("followMessage")} boxRef={followMessageBox} onFocus={() => setLast("followMessage")} />
+      </div>
+      <label className="flex flex-wrap items-center gap-2">
+        Follow up after
+        <input type="number" name="follow_up_days" min={3} max={20} defaultValue={followUpDays} className="h-8 w-16 rounded-md border bg-transparent px-2 tabular-nums" aria-label="Follow up after this many days" />
+        days with no reply (until 21 days).
+      </label>
       <div className="flex flex-col gap-1.5">
         <div className="flex flex-wrap items-center gap-1.5">
           <span className="text-muted-foreground">Insert:</span>
