@@ -275,7 +275,8 @@ async function Todo({ searchParams }: { searchParams: SearchParams }) {
           </CardDescription>
         </CardHeader>
         <CardContent className={scrollingTable.content}>
-          {rows.length === 0 ? (
+          {/* Ready to approve keeps its bulk bar when empty: Undo after skipping every old one is on it. */}
+          {rows.length === 0 && !ready ? (
             <p className="text-sm text-muted-foreground">{current.empty}</p>
           ) : (
             <>
@@ -289,6 +290,7 @@ async function Todo({ searchParams }: { searchParams: SearchParams }) {
             )}
             {ready ? (
               <BulkReady rows={rows.length} oldCount={oldCount} oldDays={OLD_POSTING_DAYS}>
+            {rows.length === 0 ? <p className="text-sm text-muted-foreground">{current.empty}</p> : (
             <Table containerClassName={scrollingTable.container} className={cardsOnPhone.table}>
               <TableHeader className={scrollingTable.header}>
                 <TableRow>
@@ -330,6 +332,7 @@ async function Todo({ searchParams }: { searchParams: SearchParams }) {
                 ))}
               </TableBody>
             </Table>
+            )}
               </BulkReady>
             ) : (
             <Table containerClassName={scrollingTable.container} className={cardsOnPhone.table}>

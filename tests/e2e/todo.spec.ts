@@ -134,6 +134,8 @@ test("approves ticked rows together, and skips the old postings with Undo", asyn
 
   await page.getByRole("button", { name: /^Skip the \d+ posted over 10 days ago$/ }).click();
   await expect.poll(() => seed.status(old.id)).toBe("skipped");
+  // The list reloads without it (and empty, here): Undo stays.
+  await expect(page.getByRole("row").filter({ hasText: old.title })).toHaveCount(0);
   if (process.env.E2E_SHOTS) await page.screenshot({ path: `${process.env.E2E_SHOTS}/todo-bulk.png` });
   await page.getByRole("button", { name: "Undo" }).click();
   await expect.poll(() => seed.status(old.id)).toBe("queued");
