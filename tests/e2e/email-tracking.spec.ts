@@ -64,6 +64,9 @@ test("gives the filters for your mail provider: a Gmail file to import, a Sieve 
   await picker.getByRole("radio", { name: "Purelymail" }).click();
   await expect(picker.getByRole("radio", { name: "Purelymail" })).toHaveAttribute("aria-checked", "true");
   await expect(card.getByLabel("Sieve script")).toContainText(`redirect :copy "${address}";`);
+  await expect(card.getByText("Click at the end of the first line, press Enter, paste the rule, and Save.")).toBeVisible();
+  await expect(card.getByRole("button", { name: "Download .sieve" })).toHaveCount(0);
+  if (process.env.E2E_SHOTS) await card.screenshot({ path: `${process.env.E2E_SHOTS}/mail-setup-purelymail.png` });
 
   await picker.getByRole("radio", { name: "iCloud" }).click();
   await expect(card.getByLabel("Filters to add")).toContainText("inmail-hit-reply@linkedin.com");

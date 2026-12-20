@@ -142,7 +142,24 @@ export function MailSetup(props: { detected: MailProvider | null; rules: MailRul
       </>
     );
   } else if (provider === "purelymail") {
-    steps = <Sieve script={sieve} where={<>Purelymail&apos;s webmail (inbox.purelymail.com): Settings, Filters, Actions, Edit filter set</>} />;
+    // One way for everyone: Sieve takes a second require line right after the first, and an empty box has a line 1 too.
+    steps = (
+      <>
+        <ol className="flex list-decimal flex-col gap-1 pl-5 text-sm">
+          <li>
+            In Purelymail&apos;s webmail, open Settings, then Filters. Open the <span className="font-medium">Filter set actions</span> menu (⋯ above
+            your filters) and choose <span className="font-medium">Edit filter set</span>.
+          </li>
+          <li>Click at the end of the first line, press Enter, paste the rule, and Save.</li>
+        </ol>
+        <div className="flex flex-wrap gap-2">
+          <CopyButton text={sieve} label="Copy rule" />
+          <OpenLink href="https://inbox.purelymail.com/?_task=settings&_action=plugin.managesieve">Open Purelymail filters</OpenLink>
+        </div>
+        <pre className="overflow-x-auto rounded-md bg-muted px-3 py-2 font-mono text-xs" aria-label="Sieve script">{sieve}</pre>
+        <Hint>A copy of what it catches goes to your Jobrx address; the mail stays in your inbox.</Hint>
+      </>
+    );
   } else if (provider === "fastmail") {
     steps = <Sieve script={sieve} where={<>Fastmail: Settings, Filters and rules, Edit custom Sieve code</>} />;
   } else if (provider === "proton") {

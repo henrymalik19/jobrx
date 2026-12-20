@@ -124,7 +124,8 @@ export function sieveScript(rules: MailRule[], forwardTo: string): string {
   return [
     `require ["copy", "body"];`,
     "",
-    "# Jobrx: a copy of job mail to your Jobrx address.",
+    // Roundcube (Purelymail's webmail) lists a rule by this line's name.
+    "# rule:[Jobrx]",
     `if anyof (${tests.join(",\n          ")}) {`,
     `  redirect :copy ${sieveString(forwardTo)};`,
     "}",

@@ -49,7 +49,8 @@ describe("the filters", () => {
 
   it("make one Sieve rule that keeps the mail and redirects a copy", () => {
     const script = sieveScript(rules, "u-abc@in.jobrx.ai");
-    expect(script).toContain('require ["copy", "body"];');
+    expect(script.split("\n")[0]).toBe('require ["copy", "body"];');
+    expect(script).toContain("# rule:[Jobrx]");
     expect(script).toContain('address :is "to" "sam+jobs@gmail.com"');
     expect(script).toContain('address :is "from" "inmail-hit-reply@linkedin.com"');
     expect(script).toContain('body :contains "paraform.com/lists"');
