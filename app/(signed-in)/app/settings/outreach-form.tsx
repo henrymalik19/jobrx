@@ -70,13 +70,55 @@ function PlaceholderText({ id, name, value, onChange, rows, boxRef, onFocus }: {
   );
 }
 
-type Box = "note" | "message" | "followNote" | "followMessage";
+type Box = "note" | "message" | "followNote" | "followMessage" | "recruiterMessage";
+
+/** A list of company names you add to and take from; sent as one form field per company. */
+function CompanyList({ name, label, initial }: { name: string; label: string; initial: string[] }) {
+  const [list, setList] = useState(initial);
+  const [draft, setDraft] = useState("");
+  const add = () => {
+    const c = draft.trim();
+    if (c && !list.some((x) => x.toLowerCase() === c.toLowerCase())) setList([...list, c]);
+    setDraft("");
+  };
+  return (
+    <div className="flex flex-col gap-1.5">
+      <span className="font-medium">{label}</span>
+      <div className="flex flex-wrap items-center gap-1.5">
+        {list.map((c) => (
+          <span key={c} className="inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5">
+            {c}
+            <input type="hidden" name={name} value={c} />
+            <button type="button" className="text-muted-foreground hover:text-foreground" aria-label={`Remove ${c}`} onClick={() => setList(list.filter((x) => x !== c))}>×</button>
+          </span>
+        ))}
+        <input
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") {
+              e.preventDefault();
+              add();
+            }
+          }}
+          placeholder="Add a company"
+          aria-label={`${label}: add a company`}
+          className="h-7 w-40 rounded-full border bg-transparent px-2.5"
+        />
+        <Button type="button" size="sm" variant="ghost" className="h-7" disabled={!draft.trim()} onClick={add}>Add</Button>
+      </div>
+    </div>
+  );
+}
+
+/** Recruiters to meet, as Settings shows them. */
+export type RecruiterSettings = { on: boolean; perWeek: number; agencies: boolean; always: string[]; never: string[]; message: string; perWeekMax: number };
 
 /**
  * LinkedIn outreach after you apply: who to look for, your connection note and the message once they accept, and
  * your follow-up (a note, or a message once connected) for applications that heard nothing for a while.
  */
-export function OutreachForm({ hiringManager, recruiter, note, message, followUpNote, followUpMessage, followUpDays, noteMax }: {
+export function OutreachForm({ hiringManager, recruiter, note, message, followUpNote, followUpMessage, followUpDays, recruiters, noteMax }: {
   hiringManager: boolean;
   recruiter: boolean;
   note: string;
@@ -84,14 +126,16 @@ export function OutreachForm({ hiringManager, recruiter, note, message, followUp
   followUpNote: string;
   followUpMessage: string;
   followUpDays: number;
+  recruiters: RecruiterSettings;
   noteMax: number;
 }) {
   const [state, action, pending] = useActionState<OutreachState, FormData>(setOutreachAction, {});
-  const [texts, setTexts] = useState<Record<Box, string>>({ note, message, followNote: followUpNote, followMessage: followUpMessage });
+  const [texts, setTexts] = useState<Record<Box, string>>({ note, message, followNote: followUpNote, followMessage: followUpMessage, recruiterMessage: recruiters.message });
   const noteBox = useRef<HTMLTextAreaElement>(null);
   const messageBox = useRef<HTMLTextAreaElement>(null);
   const followNoteBox = useRef<HTMLTextAreaElement>(null);
   const followMessageBox = useRef<HTMLTextAreaElement>(null);
+  const recruiterMessageBox = useRef<HTMLTextAreaElement>(null);
   const setText = (b: Box) => (v: string) => setTexts((t) => ({ ...t, [b]: v }));
   // Where Insert puts a placeholder: the box you were last in (the note to begin with).
   const [last, setLast] = useState<Box>("note");
@@ -99,7 +143,7 @@ export function OutreachForm({ hiringManager, recruiter, note, message, followUp
   const followLength = filledLength(texts.followNote);
 
   const insert = (key: string) => {
-    const box = { note: noteBox, message: messageBox, followNote: followNoteBox, followMessage: followMessageBox }[last].current;
+    const box = { note: noteBox, message: messageBox, followNote: followNoteBox, followMessage: followMessageBox, recruiterMessage: recruiterMessageBox }[last].current;
     const set = setText(last);
     const text = texts[last];
     const word = `{${key}}`;
@@ -157,6 +201,30 @@ export function OutreachForm({ hiringManager, recruiter, note, message, followUp
         <input type="number" name="follow_up_days" min={3} max={20} defaultValue={followUpDays} className="h-8 w-16 rounded-md border bg-transparent px-2 tabular-nums" aria-label="Follow up after this many days" />
         days with no reply (until 21 days).
       </label>
+      <div className="flex flex-col gap-3 border-t pt-4">
+        <label className="flex items-center gap-2 font-medium">
+          <input type="checkbox" name="recruiters" defaultChecked={recruiters.on} className="size-4" /> Find recruiters at companies hiring for roles like mine
+        </label>
+        <p className="-mt-2 text-muted-foreground">
+          Each Monday a few companies are picked (the ones you always include, then the most open roles that match you) and the runner finds a recruiter at
+          each. Plain requests, no note. They show on To do, Recruiters to meet.
+        </p>
+        <label className="flex flex-wrap items-center gap-2">
+          Recruiters a week
+          <input type="number" name="recruiters_per_week" min={1} max={recruiters.perWeekMax} defaultValue={recruiters.perWeek} className="h-8 w-16 rounded-md border bg-transparent px-2 tabular-nums" aria-label="Recruiters a week" />
+          <span className="text-xs text-muted-foreground">LinkedIn allows about 100 requests a week</span>
+        </label>
+        <label className="flex items-center gap-2">
+          <input type="checkbox" name="recruiters_agencies" defaultChecked={recruiters.agencies} className="size-4" /> Include staffing agencies
+        </label>
+        <CompanyList name="recruiters_always" label="Always include" initial={recruiters.always} />
+        <CompanyList name="recruiters_never" label="Never include" initial={recruiters.never} />
+        <div className="flex flex-col gap-1.5">
+          <label htmlFor="outreach-recruiter-message" className="font-medium">Message once they accept</label>
+          <p className="text-muted-foreground">{"{role}"} is their company&apos;s open role that matches you best.</p>
+          <PlaceholderText id="outreach-recruiter-message" name="recruiter_message" rows={3} value={texts.recruiterMessage} onChange={setText("recruiterMessage")} boxRef={recruiterMessageBox} onFocus={() => setLast("recruiterMessage")} />
+        </div>
+      </div>
       <div className="flex flex-col gap-1.5">
         <div className="flex flex-wrap items-center gap-1.5">
           <span className="text-muted-foreground">Insert:</span>

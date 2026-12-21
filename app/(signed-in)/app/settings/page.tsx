@@ -15,7 +15,7 @@ import { FormSkeleton } from "../../_components/skeletons";
 import { HandleForm } from "./handle-form";
 import { VersionsCard } from "./versions-card";
 import { OutreachForm } from "./outreach-form";
-import { FREE_NOTES_PER_MONTH, getOutreachSettings, NOTE_MAX, notesThisMonth } from "@/server/modules/outreach/linkedin-outreach";
+import { FREE_NOTES_PER_MONTH, getOutreachSettings, NOTE_MAX, notesThisMonth, RECRUITERS_PER_WEEK_MAX } from "@/server/modules/outreach/linkedin-outreach";
 import { PhoneAlerts } from "./phone-alerts";
 import { DigestForm } from "./digest-form";
 import { EmailTrackingSetting } from "./email-tracking";
@@ -234,6 +234,10 @@ async function LinkedInOutreachSetting() {
           followUpNote={settings.follow_up_note}
           followUpMessage={settings.follow_up_message}
           followUpDays={settings.follow_up_days}
+          recruiters={{
+            on: settings.recruiters, perWeek: settings.recruiters_per_week, agencies: settings.recruiters_agencies,
+            always: settings.recruiters_always, never: settings.recruiters_never, message: settings.recruiter_message, perWeekMax: RECRUITERS_PER_WEEK_MAX,
+          }}
           noteMax={NOTE_MAX}
         />
       </CardContent>

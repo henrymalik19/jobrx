@@ -9,7 +9,7 @@ import { setLinkedInResume } from "@/server/modules/apply/linkedin-resume";
 import { setRunnerOff } from "@/server/modules/apply/runner-control";
 import { removePushSubscription, savePushSubscription, sendPush, type BrowserSubscription } from "@/server/modules/notifications/push";
 import { setDigestSettings } from "@/server/modules/notifications/notifications.service";
-import { FOLLOW_UP_DAYS, saveOutreachSettings } from "@/server/modules/outreach/linkedin-outreach";
+import { FOLLOW_UP_DAYS, RECRUITERS_PER_WEEK, saveOutreachSettings } from "@/server/modules/outreach/linkedin-outreach";
 import { sendForwardingTest } from "@/server/modules/inbound/inbound.service";
 import { appMailer } from "@/server/integrations/email/app-mail";
 import { createServiceClient } from "@/server/db/service-client";
@@ -138,6 +138,12 @@ export async function setOutreachAction(_prev: OutreachState, formData: FormData
       follow_up_note: String(formData.get("follow_up_note") ?? ""),
       follow_up_message: String(formData.get("follow_up_message") ?? ""),
       follow_up_days: Number(formData.get("follow_up_days") ?? FOLLOW_UP_DAYS),
+      recruiters: formData.get("recruiters") === "on",
+      recruiters_per_week: Number(formData.get("recruiters_per_week") ?? RECRUITERS_PER_WEEK),
+      recruiters_agencies: formData.get("recruiters_agencies") === "on",
+      recruiters_always: formData.getAll("recruiters_always").map(String),
+      recruiters_never: formData.getAll("recruiters_never").map(String),
+      recruiter_message: String(formData.get("recruiter_message") ?? ""),
     });
     refresh();
     return { saved: true };

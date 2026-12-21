@@ -62,6 +62,7 @@ const FIXTURES: Record<string, Fixture> = {
   platforms: { row: (user_id) => ({ user_id, ats: "greenhouse" }), key: byUser("ats") },
   profile_skills: { row: (user_id, p) => ({ user_id, skill_id: p.skillId }), key: byUser("skill_id") },
   profiles: { row: (user_id) => ({ user_id, first_name: "Private" }), key: byUser() },
+  recruiter_targets: { row: (user_id) => { const c = `Private ${uniq()}`; return { user_id, company: c, company_key: c.toLowerCase(), week: "2026-12-21" }; } },
   push_subscriptions: { row: (user_id) => ({ user_id, endpoint: `https://push.example.test/${uniq()}`, p256dh: "key", auth: "auth" }) },
   question_answers: { row: (user_id, p) => ({ user_id, question_id: p.questionId, value: { text: "private" } }), key: byUser("question_id") },
   resumes: { row: (user_id) => ({ user_id, label: `Resume ${uniq()}`, content: {}, kind: "imported", guard_problems: [] }) },

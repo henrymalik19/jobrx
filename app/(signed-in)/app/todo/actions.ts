@@ -8,6 +8,7 @@ import { ValidationError } from "@/server/core/errors";
 import { approveApplication, IllegalTransitionError, skipApplication } from "@/server/modules/applications/applications.service";
 import { answerOnce, decideMany, skipOldReady, undoSkips, type Skipped } from "@/server/modules/applications/todo-bulk";
 import { fillFollowUp, markFollowUp } from "@/server/modules/outreach/follow-ups";
+import { connectRecruiters, helloRecruiter, skipRecruiters } from "@/server/modules/outreach/recruiters";
 import { actOnContact } from "@/server/modules/outreach/linkedin-outreach";
 import type { EmailKind } from "@/server/modules/tracking/classify";
 import { dismissEmail, linkEmail } from "@/server/modules/tracking/tracking.service";
@@ -173,4 +174,37 @@ export async function followUpRunnerAction(contactId: string, action: "send" | "
   }
   refresh();
   return null;
+}
+
+/** Recruiters to meet: what you did, run with an error message (or null) back. */
+async function meet(fn: (db: Awaited<ReturnType<typeof ownerContext>>["db"], userId: string) => Promise<unknown>): Promise<string | null> {
+  const { db, owner } = await ownerContext();
+  try {
+    await fn(db, owner.id);
+  } catch (err) {
+    if (err instanceof ValidationError) return err.message;
+    throw err;
+  }
+  refresh();
+  return null;
+}
+
+/** Recruiters to meet: the runner fills in plain connection requests to these. */
+export async function meetConnectAction(contactIds: string[]): Promise<string | null> {
+  return meet((db, userId) => connectRecruiters(db, userId, contactIds));
+}
+
+/** Recruiters to meet: pass on these companies this week. */
+export async function meetSkipAction(targetIds: string[]): Promise<string | null> {
+  return meet((db, userId) => skipRecruiters(db, userId, targetIds));
+}
+
+/** Recruiters to meet: the runner fills in your hello (as you left it) to someone who accepted. */
+export async function meetHelloAction(contactId: string, message: string): Promise<string | null> {
+  return meet((db, userId) => helloRecruiter(db, userId, contactId, message));
+}
+
+/** Recruiters to meet: you sent it yourself (the request, or your hello). */
+export async function meetSentAction(contactId: string): Promise<string | null> {
+  return meet((db, userId) => actOnContact(db, userId, contactId, { action: "sent" }));
 }

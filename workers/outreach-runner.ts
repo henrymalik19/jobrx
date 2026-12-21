@@ -28,6 +28,7 @@ import {
   type RunnerContact,
   type SearchResult,
 } from "@/server/modules/outreach/linkedin-outreach";
+import { nextRecruiterSearch } from "@/server/modules/outreach/recruiters";
 
 /** How often it looks for the next application to find people for. */
 export const PEOPLE_SEARCH_EVERY_MS = 10 * 60_000;
@@ -165,7 +166,8 @@ export function createOutreach(deps: OutreachDeps) {
 
   /** Looks up the next sent application's people on LinkedIn and has the app pick who to reach. */
   const findPeople = async () => {
-    const search = await nextPeopleSearch(db, userId, new Date());
+    // An application's people come first; then a recruiter at one of this week's companies.
+    const search = (await nextPeopleSearch(db, userId, new Date())) ?? (await nextRecruiterSearch(db, userId, new Date()));
     if (!search) return;
     const page = await (await deps.chrome()).newPage();
     try {
@@ -178,7 +180,7 @@ export function createOutreach(deps: OutreachDeps) {
         }
         results.push(...res.people.map((p: PersonCard) => ({ role: s.role, url: p.url, text: p.text })));
       }
-      const saved = await deps.askApp<{ saved: number }>("/api/runner/outreach-people", { applicationId: search.applicationId, results });
+      const saved = await deps.askApp<{ saved: number }>("/api/runner/outreach-people", { applicationId: search.applicationId, targetId: search.targetId, results });
       log(`outreach: ${search.company}: ${saved.saved ? `${saved.saved} to reach` : "nobody to reach"} (from ${results.length} results)`);
     } finally {
       await page.close().catch(() => undefined);

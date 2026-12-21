@@ -661,14 +661,14 @@ isOneToOne: false
                   ]
                 },"outreach": {
                   Row: {
-                    "accepted_at": string | null,"application_id": string | null,"company": string | null,"contact_role": string | null,"created_at": string,"draft": string | null,"draft_email": string | null,"follow_up": boolean,"follow_up_at": string | null,"id": string,"job_id": string | null,"kind": string,"link_url": string | null,"message": string | null,"message_draft": string | null,"message_id": string | null,"messaged_at": string | null,"person_key": string | null,"person_name": string | null,"person_title": string | null,"posting_url": string | null,"reason": string | null,"reminded_at": string | null,"runner_note": string | null,"runner_step": string | null,"runner_step_at": string | null,"sent_at": string | null,"status": string,"subject": string | null,"target": string | null,"updated_at": string,"user_id": string,"wanted": boolean,"with_note": boolean
+                    "accepted_at": string | null,"agency": boolean | null,"application_id": string | null,"company": string | null,"contact_role": string | null,"created_at": string,"draft": string | null,"draft_email": string | null,"follow_up": boolean,"follow_up_at": string | null,"id": string,"job_id": string | null,"kind": string,"link_url": string | null,"message": string | null,"message_draft": string | null,"message_id": string | null,"messaged_at": string | null,"person_key": string | null,"person_name": string | null,"person_title": string | null,"posting_url": string | null,"reason": string | null,"reminded_at": string | null,"runner_note": string | null,"runner_step": string | null,"runner_step_at": string | null,"sent_at": string | null,"status": string,"subject": string | null,"target": string | null,"target_id": string | null,"updated_at": string,"user_id": string,"wanted": boolean,"with_note": boolean
                   }
                   ComputedFields: never
                   Insert: {
-                    "accepted_at"?: string | null,"application_id"?: string | null,"company"?: string | null,"contact_role"?: string | null,"created_at"?: string,"draft"?: string | null,"draft_email"?: string | null,"follow_up"?: boolean,"follow_up_at"?: string | null,"id"?: string,"job_id"?: string | null,"kind": string,"link_url"?: string | null,"message"?: string | null,"message_draft"?: string | null,"message_id"?: string | null,"messaged_at"?: string | null,"person_key"?: string | null,"person_name"?: string | null,"person_title"?: string | null,"posting_url"?: string | null,"reason"?: string | null,"reminded_at"?: string | null,"runner_note"?: string | null,"runner_step"?: string | null,"runner_step_at"?: string | null,"sent_at"?: string | null,"status"?: string,"subject"?: string | null,"target"?: string | null,"updated_at"?: string,"user_id": string,"wanted"?: boolean,"with_note"?: boolean
+                    "accepted_at"?: string | null,"agency"?: boolean | null,"application_id"?: string | null,"company"?: string | null,"contact_role"?: string | null,"created_at"?: string,"draft"?: string | null,"draft_email"?: string | null,"follow_up"?: boolean,"follow_up_at"?: string | null,"id"?: string,"job_id"?: string | null,"kind": string,"link_url"?: string | null,"message"?: string | null,"message_draft"?: string | null,"message_id"?: string | null,"messaged_at"?: string | null,"person_key"?: string | null,"person_name"?: string | null,"person_title"?: string | null,"posting_url"?: string | null,"reason"?: string | null,"reminded_at"?: string | null,"runner_note"?: string | null,"runner_step"?: string | null,"runner_step_at"?: string | null,"sent_at"?: string | null,"status"?: string,"subject"?: string | null,"target"?: string | null,"target_id"?: string | null,"updated_at"?: string,"user_id": string,"wanted"?: boolean,"with_note"?: boolean
                   }
                   Update: {
-                    "accepted_at"?: string | null,"application_id"?: string | null,"company"?: string | null,"contact_role"?: string | null,"created_at"?: string,"draft"?: string | null,"draft_email"?: string | null,"follow_up"?: boolean,"follow_up_at"?: string | null,"id"?: string,"job_id"?: string | null,"kind"?: string,"link_url"?: string | null,"message"?: string | null,"message_draft"?: string | null,"message_id"?: string | null,"messaged_at"?: string | null,"person_key"?: string | null,"person_name"?: string | null,"person_title"?: string | null,"posting_url"?: string | null,"reason"?: string | null,"reminded_at"?: string | null,"runner_note"?: string | null,"runner_step"?: string | null,"runner_step_at"?: string | null,"sent_at"?: string | null,"status"?: string,"subject"?: string | null,"target"?: string | null,"updated_at"?: string,"user_id"?: string,"wanted"?: boolean,"with_note"?: boolean
+                    "accepted_at"?: string | null,"agency"?: boolean | null,"application_id"?: string | null,"company"?: string | null,"contact_role"?: string | null,"created_at"?: string,"draft"?: string | null,"draft_email"?: string | null,"follow_up"?: boolean,"follow_up_at"?: string | null,"id"?: string,"job_id"?: string | null,"kind"?: string,"link_url"?: string | null,"message"?: string | null,"message_draft"?: string | null,"message_id"?: string | null,"messaged_at"?: string | null,"person_key"?: string | null,"person_name"?: string | null,"person_title"?: string | null,"posting_url"?: string | null,"reason"?: string | null,"reminded_at"?: string | null,"runner_note"?: string | null,"runner_step"?: string | null,"runner_step_at"?: string | null,"sent_at"?: string | null,"status"?: string,"subject"?: string | null,"target"?: string | null,"target_id"?: string | null,"updated_at"?: string,"user_id"?: string,"wanted"?: boolean,"with_note"?: boolean
                   }
                   Relationships: [
                     {
@@ -688,6 +688,12 @@ isOneToOne: false
       columns: ["job_id"]
 isOneToOne: false
       referencedRelation: "jobs"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "outreach_target_id_fkey"
+      columns: ["target_id"]
+isOneToOne: false
+      referencedRelation: "recruiter_targets"
       referencedColumns: ["id"]
     },{
       foreignKeyName: "outreach_user_id_fkey"
@@ -848,6 +854,26 @@ isOneToOne: false
                   }
                   Relationships: [
                     
+                  ]
+                },"recruiter_targets": {
+                  Row: {
+                    "applied": number,"best": number | null,"company": string,"company_key": string,"created_at": string,"id": string,"pinned": boolean,"roles": number,"searched_at": string | null,"skipped_at": string | null,"user_id": string,"week": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "applied"?: number,"best"?: number | null,"company": string,"company_key": string,"created_at"?: string,"id"?: string,"pinned"?: boolean,"roles"?: number,"searched_at"?: string | null,"skipped_at"?: string | null,"user_id": string,"week": string
+                  }
+                  Update: {
+                    "applied"?: number,"best"?: number | null,"company"?: string,"company_key"?: string,"created_at"?: string,"id"?: string,"pinned"?: boolean,"roles"?: number,"searched_at"?: string | null,"skipped_at"?: string | null,"user_id"?: string,"week"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "recruiter_targets_user_id_fkey"
+      columns: ["user_id"]
+isOneToOne: false
+      referencedRelation: "users"
+      referencedColumns: ["id"]
+    }
                   ]
                 },"resumes": {
                   Row: {

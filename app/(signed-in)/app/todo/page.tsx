@@ -24,6 +24,8 @@ import { QuickDecide } from "./quick-decide";
 import { BulkReady, PickBox } from "./bulk-ready";
 import { AnswerOnce } from "./answer-once";
 import { FollowUps } from "./follow-ups";
+import { MeetRecruiters } from "./meet-recruiters";
+import { listRecruiters, meetCount } from "@/server/modules/outreach/recruiters";
 import { listFollowUps } from "@/server/modules/outreach/follow-ups";
 import { canApprove, listRepeatQuestions, OLD_POSTING_DAYS, postedAt } from "@/server/modules/applications/todo-bulk";
 import { laneHref, splitLanes, TABS, type TabId } from "./lanes";
@@ -174,7 +176,7 @@ function UnmatchedEmails({ emails, unsorted, apps, now }: { emails: UnmatchedEma
 
 async function Todo({ searchParams }: { searchParams: SearchParams }) {
   const { db, owner } = await ownerContext();
-  const [found, params, emails, applied, recruiterLists, messages, contacts, notes, followUps] = await Promise.all([
+  const [found, params, emails, applied, recruiterLists, messages, contacts, notes, followUps, recruiters] = await Promise.all([
     listApplications(db, owner.id, TABS.flatMap((t) => t.statuses)),
     searchParams,
     listUnmatchedEmails(db, owner.id),
@@ -184,7 +186,9 @@ async function Todo({ searchParams }: { searchParams: SearchParams }) {
     listContactsToSend(db, owner.id),
     notesThisMonth(db, owner.id, new Date()),
     listFollowUps(db, owner.id, new Date()),
+    listRecruiters(db, owner.id, new Date()),
   ]);
+  const hasMeet = recruiters.on || recruiters.picks.length > 0 || recruiters.accepted.length > 0;
   const hasFollowUps = followUps.outreachOn || followUps.items.length > 0;
   // Roles recruiters sent that wait on you: not prepared yet, to approve, or with questions for you.
   const recruiterWaiting = recruiterLists
@@ -208,8 +212,9 @@ async function Todo({ searchParams }: { searchParams: SearchParams }) {
   const asked = TABS.find((t) => t.id === one(params.tab));
   const showRecruiters = one(params.tab) === "recruiters";
   const showFollowUps = one(params.tab) === "followup";
-  const showEmails = !showRecruiters && !showFollowUps && (one(params.tab) === "emails" || (!asked && TABS.every((t) => byTab[t.id].length === 0) && waiting > 0));
-  const special = showRecruiters ? "recruiters" : showFollowUps ? "followup" : showEmails ? "emails" : null;
+  const showMeet = one(params.tab) === "meet";
+  const showEmails = !showRecruiters && !showFollowUps && !showMeet && (one(params.tab) === "emails" || (!asked && TABS.every((t) => byTab[t.id].length === 0) && waiting > 0));
+  const special = showRecruiters ? "recruiters" : showFollowUps ? "followup" : showMeet ? "meet" : showEmails ? "emails" : null;
   const current = asked ?? TABS.find((t) => byTab[t.id].length > 0) ?? TABS[0];
   const rows = byTab[current.id];
   const now = new Date();
@@ -220,6 +225,7 @@ async function Todo({ searchParams }: { searchParams: SearchParams }) {
   const sections = [
     ...TABS.map((t) => ({ href: `/app/todo?tab=${t.id}`, label: t.label, count: byTab[t.id].length })),
     ...(hasFollowUps ? [{ href: "/app/todo?tab=followup", label: "Follow up", count: followUps.items.length }] : []),
+    ...(hasMeet ? [{ href: "/app/todo?tab=meet", label: "Recruiters to meet", count: meetCount(recruiters) }] : []),
     { href: "/app/todo?tab=emails", label: "Unmatched emails", count: waiting },
     // Only once a recruiter has reached out.
     ...(hasRecruiters ? [{ href: "/app/todo?tab=recruiters", label: "From recruiters", count: recruiterWaiting }] : []),
@@ -256,6 +262,12 @@ async function Todo({ searchParams }: { searchParams: SearchParams }) {
             <span className="ml-1.5 text-xs tabular-nums text-muted-foreground">{followUps.items.length}</span>
           </Link>
         )}
+        {hasMeet && (
+          <Link href="/app/todo?tab=meet" aria-current={showMeet ? "page" : undefined} className={tabClass(showMeet)}>
+            Recruiters to meet
+            <span className="ml-1.5 text-xs tabular-nums text-muted-foreground">{meetCount(recruiters)}</span>
+          </Link>
+        )}
         <Link
           href="/app/todo?tab=emails"
           aria-current={showEmails ? "page" : undefined}
@@ -277,7 +289,7 @@ async function Todo({ searchParams }: { searchParams: SearchParams }) {
           <TodoOutreach contacts={contacts} notesLeft={notes.left} />
           <Recruiters lists={recruiterLists} messages={messages} now={now} />
         </div>
-      ) : showFollowUps ? <FollowUps lane={followUps} /> : showEmails ? <UnmatchedEmails emails={emails} unsorted={unsorted} apps={applied} now={now} /> : (
+      ) : showFollowUps ? <FollowUps lane={followUps} /> : showMeet ? <MeetRecruiters data={recruiters} /> : showEmails ? <UnmatchedEmails emails={emails} unsorted={unsorted} apps={applied} now={now} /> : (
 
       <Card className={scrollingTable.card}>
         <CardHeader>

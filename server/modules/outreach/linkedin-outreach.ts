@@ -46,6 +46,10 @@ export const DEFAULT_NOTE = "Hi {first_name}, I just applied for the {role} role
 export const DEFAULT_MESSAGE = "Thanks for connecting, {first_name}. I applied for the {role} role at {company} and wanted to say hello. Happy to share more about my background if it helps. – {my_name}";
 export const DEFAULT_FOLLOW_UP_NOTE = "Hi {first_name}, I applied for {role} at {company} {days} days ago and wanted to follow up. Happy to share more. – {my_name}";
 export const DEFAULT_FOLLOW_UP_MESSAGE = "Hi {first_name}, following up on my application for the {role} role at {company}. I'd love to talk about how I could help the team. Thanks! – {my_name}";
+export const DEFAULT_RECRUITER_MESSAGE = "Hi {first_name}, thanks for connecting! I'm a software engineer ({years} years) looking for my next role, and I saw {company} is hiring for {role}. I'd love to chat if I could be a fit. – {my_name}";
+/** Recruiters to meet a week, by default and at most (LinkedIn allows about 100 requests a week). */
+export const RECRUITERS_PER_WEEK = 10;
+export const RECRUITERS_PER_WEEK_MAX = 30;
 /** Follow up once an application has heard nothing for this many days (a setting)… */
 export const FOLLOW_UP_DAYS = 7;
 /** …and until this many: later, a follow-up rarely helps. */
@@ -62,6 +66,13 @@ export const outreachSettingsSchema = z.object({
   follow_up_note: z.string().max(NOTE_MAX + 100).default(DEFAULT_FOLLOW_UP_NOTE),
   follow_up_message: z.string().max(MESSAGE_MAX).default(DEFAULT_FOLLOW_UP_MESSAGE),
   follow_up_days: z.number().int().min(3).max(FOLLOW_UP_UNTIL_DAYS - 1).default(FOLLOW_UP_DAYS),
+  /** Recruiters to meet: find one recruiter a week at each of a few companies hiring for roles like yours. */
+  recruiters: z.boolean().default(false),
+  recruiters_per_week: z.number().int().min(1).max(RECRUITERS_PER_WEEK_MAX).default(RECRUITERS_PER_WEEK),
+  recruiters_agencies: z.boolean().default(true),
+  recruiters_always: z.array(z.string().max(120)).max(50).default([]),
+  recruiters_never: z.array(z.string().max(120)).max(200).default([]),
+  recruiter_message: z.string().max(MESSAGE_MAX).default(DEFAULT_RECRUITER_MESSAGE),
 });
 /** {@link outreachSettingsSchema}'s type. */
 export type OutreachSettings = z.infer<typeof outreachSettingsSchema>;
@@ -90,10 +101,24 @@ export async function saveOutreachSettings(db: Db, userId: string, given: z.inpu
   if (followUpMessage.length > MESSAGE_MAX) throw new ValidationError(`Keep the follow-up message under ${MESSAGE_MAX} characters.`);
   const days = Number(input.follow_up_days);
   if (!Number.isInteger(days) || days < 3 || days >= FOLLOW_UP_UNTIL_DAYS) throw new ValidationError(`Follow up after 3 to ${FOLLOW_UP_UNTIL_DAYS - 1} days.`);
+  const perWeek = Number(input.recruiters_per_week);
+  if (!Number.isInteger(perWeek) || perWeek < 1 || perWeek > RECRUITERS_PER_WEEK_MAX) throw new ValidationError(`Pick 1 to ${RECRUITERS_PER_WEEK_MAX} recruiters a week.`);
+  const recruiterMessage = input.recruiter_message.trim();
+  if (!recruiterMessage) throw new ValidationError("Write the message for recruiters once they accept.");
+  if (recruiterMessage.length > MESSAGE_MAX) throw new ValidationError(`Keep the recruiter message under ${MESSAGE_MAX} characters.`);
+  const companies = (list: string[]) => [...new Map(list.map((c) => c.trim().slice(0, 120)).filter(Boolean).map((c) => [companyKey(c), c])).values()];
   await putUserSetting(db, userId, OUTREACH_SETTING, {
     hiring_manager: input.hiring_manager, recruiter: input.recruiter, note, message,
     follow_up_note: followUpNote, follow_up_message: followUpMessage, follow_up_days: days,
+    recruiters: input.recruiters, recruiters_per_week: perWeek, recruiters_agencies: input.recruiters_agencies,
+    recruiters_always: companies(input.recruiters_always).slice(0, 50), recruiters_never: companies(input.recruiters_never).slice(0, 200),
+    recruiter_message: recruiterMessage,
   });
+}
+
+/** A company's name as compared: trimmed, lowercased, spaces collapsed. */
+export function companyKey(name: string): string {
+  return name.trim().toLowerCase().replace(/\s+/g, " ");
 }
 
 /** The words filled into a note or message: one for each placeholder in shared/outreach-placeholders. */
@@ -148,7 +173,8 @@ export async function notesThisMonth(db: Db, userId: string, now: Date): Promise
 }
 
 /** What the runner searches LinkedIn for, for one sent application. */
-export type PeopleSearch = { applicationId: string; company: string; title: string; searches: { role: ContactRole; keywords: string }[] };
+/** A LinkedIn people search for the runner: for a sent application's people, or a recruiter at a company picked (recruiters.ts). */
+export type PeopleSearch = { applicationId?: string; targetId?: string; company: string; title: string; searches: { role: ContactRole; keywords: string }[] };
 
 /** The manager to search for: engineering roles report to an engineering manager. */
 const managerWords = (title: string) =>
@@ -164,8 +190,12 @@ export async function nextPeopleSearch(db: Db, userId: string, now: Date): Promi
   const settings = await getOutreachSettings(db, userId);
   if (!settings.hiring_manager && !settings.recruiter) return null;
   const day = new Date(now.getTime() - 86_400_000).toISOString();
-  const { count } = await db.from("applications").select("id", { count: "exact", head: true }).eq("user_id", userId).gte("linkedin_searched_at", day);
-  if ((count ?? 0) >= SEARCHES_PER_DAY) return null;
+  // (Shared with recruiters to meet: their searches count too.)
+  const [{ count }, { count: targets }] = await Promise.all([
+    db.from("applications").select("id", { count: "exact", head: true }).eq("user_id", userId).gte("linkedin_searched_at", day),
+    db.from("recruiter_targets").select("id", { count: "exact", head: true }).eq("user_id", userId).gte("searched_at", day),
+  ]);
+  if ((count ?? 0) + (targets ?? 0) >= SEARCHES_PER_DAY) return null;
   const app = maybe(
     await db
       .from("applications")
@@ -305,7 +335,7 @@ export async function listApplicationContacts(db: Db, userId: string, applicatio
 /** What's waiting on you: requests to send, messages to send once accepted, and ones filled in waiting for Send. Follow-ups are on their own lane. */
 export async function listContactsToSend(db: Db, userId: string): Promise<LinkedInContact[]> {
   const rows = unwrap(
-    await db.from("outreach").select(CONTACT_COLUMNS).eq("user_id", userId).eq("kind", "linkedin_contact").in("status", ["new", "accepted"]).eq("follow_up", false).order("created_at", { ascending: false }).limit(50),
+    await db.from("outreach").select(CONTACT_COLUMNS).eq("user_id", userId).eq("kind", "linkedin_contact").in("status", ["new", "accepted"]).eq("follow_up", false).is("target_id", null).order("created_at", { ascending: false }).limit(50),
     "list LinkedIn outreach to send",
   );
   return rows as LinkedInContact[];
@@ -454,15 +484,15 @@ export async function markAccepted(db: Db, userId: string, connectionUrls: strin
   const rows = unwrap(
     await db.from("outreach").update({ status: "accepted", accepted_at: now.toISOString() })
       .eq("user_id", userId).eq("kind", "linkedin_contact").eq("status", "requested").in("person_key", keys)
-      .select("id, application_id, person_name, company"),
+      .select("id, application_id, target_id, person_name, company"),
     "mark requests accepted",
   );
   for (const r of rows) {
     await notify(db, userId, {
       kind: "linkedin_outreach",
       title: `${r.person_name ?? "Someone"} accepted your request`,
-      body: `Your message to them about ${r.company ?? "the job"} is ready to send.`,
-      href: r.application_id ? `/app/applications/${r.application_id}` : "/app/todo",
+      body: r.target_id ? `Your hello to them at ${r.company ?? "their company"} is ready to send.` : `Your message to them about ${r.company ?? "the job"} is ready to send.`,
+      href: r.application_id ? `/app/applications/${r.application_id}` : r.target_id ? "/app/todo?tab=meet" : "/app/todo",
       applicationId: r.application_id ?? undefined,
       dedupeKey: `linkedin_accepted:${r.id}`,
     });
