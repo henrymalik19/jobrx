@@ -77,6 +77,18 @@ export async function recordRun(root: string, appId: string, page: Page, driver:
       if (errors.length) await write(`  form shows: ${errors.join(" | ")}`);
       return ok;
     },
+    ...(driver.nextPage && {
+      async nextPage(resumePath: string) {
+        const moved = await driver.nextPage!(resumePath);
+        await write(`next page -> ${moved}`);
+        if (moved === "stuck") {
+          const errors = await shownErrors();
+          if (errors.length) await write(`  form shows: ${errors.join(" | ")}`);
+          await shot("stuck");
+        }
+        return moved;
+      },
+    }),
     async screenshot() {
       await shot("evidence");
       return driver.screenshot();

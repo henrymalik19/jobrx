@@ -65,6 +65,21 @@ describe("open field fallback", () => {
     expect(prompts.at(-1)).not.toContain("I certify");
   });
 
+  it("answers a contact detail from your saved answers, without Claude", async () => {
+    const tag = COMPANY.replace("-", "");
+    const { data: q } = await db.from("questions").insert({ key: `middle_${tag}`, label: "Middle name", category: "contact", answer_type: "text", answer_source: "answer" }).select("id").single();
+    try {
+      await db.from("question_aliases").insert({ normalized_text: `middle name ${tag}`, question_id: q!.id });
+      await db.from("question_answers").insert({ user_id: userId, question_id: q!.id, value: "King" });
+      const before = prompts.length;
+      const answers = await mapOpenFields(db, userId, call, { company: "Fieldco", title: "Engineer", fields: [{ key: "q:middle", label: `Middle name ${tag}`, kind: "text", options: [] }] });
+      expect(answers).toEqual([{ key: "q:middle", value: ["King"], category: "fact", reason: "your saved answer", saved: true }]);
+      expect(prompts).toHaveLength(before);
+    } finally {
+      await db.from("questions").delete().eq("id", q!.id);
+    }
+  });
+
   it("learns a value you leave as filled after 2 submits, and yours at once when you change it", async () => {
     const where = { ats: "greenhouse", company: COMPANY };
     const kept = { fieldName: "company-name-0", label: "Company name", filled: ["Acme"], final: "Acme" };

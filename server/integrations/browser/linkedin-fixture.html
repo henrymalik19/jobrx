@@ -62,7 +62,14 @@
       host.innerHTML = `<dialog open><button type="button" aria-label="Dismiss" onclick="ask()">x</button><div data-testid="dialog-content">${pages[at]}
         <button type="button" onclick="next()">${at === pages.length - 1 ? "Review" : "Next"}</button></div></dialog>`;
     }
-    function openForm() { at = 0; render(); }
+    // With ?slow, each page shows only a spinner first, as LinkedIn does while it loads.
+    const slow = location.search === "?slow";
+    function show() {
+      if (!slow) return render();
+      document.getElementById("host").innerHTML = '<dialog open><div data-testid="dialog-content"><p>Loading</p></div></dialog>';
+      setTimeout(render, 2500);
+    }
+    function openForm() { at = 0; show(); }
     // Closing asks whether to save the application; Discard keeps nothing.
     function ask() {
       document.getElementById("host").innerHTML = `<div role="alertdialog"><p>Save this application?</p>
@@ -74,7 +81,7 @@
         if (!ok) { document.getElementById("errors").innerHTML = '<div role="alert">This field is required</div>'; return; }
       }
       at++;
-      render();
+      show();
     }
     function sent() { document.getElementById("host").innerHTML = '<div role="dialog"><p>Your application was sent to Acme</p></div>'; }
   </script>

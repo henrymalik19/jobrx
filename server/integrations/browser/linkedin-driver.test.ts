@@ -87,6 +87,15 @@ describe.skipIf(!browser)("linkedinDriver", { timeout: 30_000 }, () => {
     expect(await driver.confirmation()).toBeNull();
   }, 30_000);
 
+  it("waits for each page to load while LinkedIn shows only a spinner", async () => {
+    const driver = linkedinDriver(page, INSTANT);
+    expect(await driver.open(`${FIXTURE}?slow`)).toBe("ok");
+    expect(await driver.pageQuestions!()).toHaveLength(2);
+    expect(await driver.nextPage!(resume)).toBe("next");
+    expect(await driver.nextPage!(resume)).toBe("next");
+    expect(await driver.pageQuestions!()).toHaveLength(5);
+  }, 30_000);
+
   it("works in the form while LinkedIn shows another dialog before it", async () => {
     const driver = linkedinDriver(page, INSTANT);
     expect(await driver.open(FIXTURE)).toBe("ok");

@@ -156,7 +156,7 @@ const tellRunner = (message: AppMessage) => runner?.postMessage(message);
 
 function notifyForm(form: WaitingForm) {
   if (!Notification.isSupported()) return;
-  const n = new Notification({ title: "Ready for you to submit", body: `${form.title} at ${form.company}` });
+  const n = new Notification({ title: form.unfinished ? "Needs you before it can be submitted" : "Ready for you to submit", body: `${form.title} at ${form.company}` });
   n.on("click", () => tellRunner({ type: "focus", id: form.id }));
   n.show();
 }

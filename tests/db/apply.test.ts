@@ -631,7 +631,12 @@ describe("apply runner", () => {
     const fake = fakeDriver();
     const driver: FormDriver = { ...fake.driver, pageQuestions: async () => [], nextPage: async () => "stuck" };
     const before = await streak();
-    await applyOne(deps(driver), job);
+    const told: unknown[][] = [];
+    await applyOne({ ...deps(driver), filled: (...args) => void told.push(args) }, job);
+    // Waiting for you, but not as ready to submit.
+    expect(told[0]).toEqual([true, true]);
+    const { data: notice } = await db.from("notifications").select("body").eq("application_id", id).eq("kind", "runner_waiting").single();
+    expect(notice!.body).toBe("Not ready to submit: the runner stopped on a page of the form it couldn't get past. Finish the form in the Chrome window, then click Submit.");
     await db.from("platforms").update({ clean_streak: before?.clean_streak ?? 0, mode: before?.mode ?? "supervised" }).eq("user_id", userId).eq("ats", "greenhouse");
     await db.from("field_mappings").delete().eq("user_id", userId).in("field_name", ["first_name", "question_9"]);
     const { data } = await db.from("application_events").select("detail").eq("application_id", id).eq("to_status", "submitted").single();
@@ -755,6 +760,25 @@ describe("apply runner", () => {
       expect(fake.filled["q:email address"]).toBeUndefined();
     } finally {
       await db.from("field_mappings").delete().eq("user_id", userId).in("field_name", ["q:email address", "first_name", "question_9"]);
+      await db.from("platforms").update({ clean_streak: before?.clean_streak ?? 0, mode: before?.mode ?? "supervised" }).eq("user_id", userId).eq("ats", "greenhouse");
+    }
+  });
+
+  it("puts your saved answer over what LinkedIn had filled in, without asking", async () => {
+    const id = await addApproved("paged-saved");
+    const [job] = (await listReadyToApply(db, userId, ["greenhouse"])).filter((a) => a.id === id);
+    const fake = fakeDriver();
+    const paged = pagedDriver(fake, [[{ key: "q:middle name", label: "Middle name", kind: "text", options: [], value: ["10"], required: false }]]);
+    const told: unknown[][] = [];
+    const mapFields = async (): Promise<FieldAnswer[]> => [{ key: "q:middle name", value: ["King"], category: "fact", reason: "your saved answer", saved: true }];
+    const before = await streak();
+    try {
+      expect(await applyOne({ ...deps(paged.driver), mapFields, askInApp: async () => "x", filled: (...args) => void told.push(args) }, job)).toMatchObject({ result: "submitted" });
+      expect(fake.filled["q:middle name"]).toBe("King");
+      expect(paged.discarded).toBe(false);
+      expect(told[0]).toEqual([true, false]);
+    } finally {
+      await db.from("field_mappings").delete().eq("user_id", userId).in("field_name", ["first_name", "question_9"]);
       await db.from("platforms").update({ clean_streak: before?.clean_streak ?? 0, mode: before?.mode ?? "supervised" }).eq("user_id", userId).eq("ats", "greenhouse");
     }
   });

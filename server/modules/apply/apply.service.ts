@@ -156,9 +156,10 @@ export type ApplyDeps = {
   /**
    * Called once the form is filled and waiting for you (`waiting` true), or the run ended before that (false:
    * closed, handed back, failed), so the runner can fill the next application in another tab meanwhile. Only a
-   * waiting form is one to tell you about. Called at most once.
+   * waiting form is one to tell you about; `unfinished` when something on it is still yours to do, so it isn't
+   * ready to submit. Called at most once.
    */
-  filled?: (waiting: boolean) => void;
+  filled?: (waiting: boolean, unfinished?: boolean) => void;
   /**
    * Waits for a turn to fill the form again (after the site refused it) while another tab may be
    * filling, and returns the call that ends the turn. Without it, it fills right away.
@@ -490,10 +491,10 @@ async function asDates(driver: FormDriver, steps: FillStep[], now: Date): Promis
  */
 export async function applyOne(deps: ApplyDeps, app: ApplyJob): Promise<ApplyOutcome> {
   let isFilled = false;
-  const filled = (waiting: boolean) => {
+  const filled = (waiting: boolean, unfinished?: boolean) => {
     if (isFilled) return;
     isFilled = true;
-    deps.filled?.(waiting);
+    deps.filled?.(waiting, unfinished);
   };
   try {
     return await run({ ...deps, filled }, app);
@@ -615,6 +616,9 @@ async function fillOpenFields(deps: ApplyDeps, app: ApplyJob, filled: FillStep[]
   return out;
 }
 
+/** What's left to you when a form in pages stopped before its last page. */
+const STOPPED = "a page of the form it couldn't get past";
+
 /** Contact details LinkedIn fills in from your account: kept as they are. */
 const CONTACT = /\b(e-?mail|phone|mobile|country code|first name|last name|full name)\b/i;
 const lower = (s: string) => s.replace(/\s+/g, " ").trim().toLowerCase();
@@ -699,7 +703,16 @@ async function walkPages(deps: ApplyDeps, app: ApplyJob, steps: FillStep[], resu
       })));
     }
     for (const q of toAsk) {
-      const answer = answers.find((a) => a.key === q.key)?.value ?? [];
+      const found = answers.find((a) => a.key === q.key);
+      const answer = found?.value ?? [];
+      if (q.value.length && found?.saved) {
+        // Your own saved answer (your middle name) goes in over what the site had filled in.
+        if (sameAnswer(q.value, answer)) continue;
+        const took = await driver.fill(stepFor(q, answer, q.label), resumePath);
+        deps.log(`${app.id}: "${q.label}" showed "${q.value.join(", ")}"; ${took ? "filled with" : "it wouldn't take"} your saved answer`);
+        if (!took) out.missed.push(q.label);
+        continue;
+      }
       if (q.value.length) {
         // Filled in by the site from an application before: kept, unless your profile says otherwise.
         if (answer.length && !sameAnswer(q.value, answer)) {
@@ -836,11 +849,13 @@ async function run(deps: ApplyDeps, app: ApplyJob): Promise<ApplyOutcome> {
   // A form in pages (LinkedIn Easy Apply) is gone through to its review page; questions for you there send
   // it to the app instead, unsent. A page it can't get past otherwise is where it stops for you.
   let extra: Awaited<ReturnType<typeof fillOpenFields>>;
+  let stopped = false;
   if (paged) {
     const walk = await walkPages(deps, app, steps, resumePath, mappings);
     if (walk.ask.length) return askInApp(deps, app, walk);
     missed.push(...walk.missed);
-    if (!walk.reached) walk.left.push("a page of the form it couldn't get past");
+    stopped = !walk.reached;
+    if (stopped) walk.left.push(STOPPED);
     extra = walk;
   } else extra = await fillOpenFields(deps, app, steps, resumePath, mappings);
   extra.ai.unshift(...recovered.ai);
@@ -854,7 +869,13 @@ async function run(deps: ApplyDeps, app: ApplyJob): Promise<ApplyOutcome> {
   // with the rest of the form filled, rather than handing the whole application back.
   // Once each: a page walked more than once (LinkedIn) reports the same field each time.
   const left = [...new Set([...missed, ...extra.left])];
-  const leftForYou = left.length ? ` Left for you: ${list(left)}.` : "";
+  const named = left.filter((l) => l !== STOPPED);
+  const leftForYou = named.length ? ` Left for you: ${list(named)}.` : "";
+  // A form in pages that stopped partway isn't filled, and has no Submit button yet.
+  const start = stopped ? "Not ready to submit: the runner stopped on a page of the form it couldn't get past." : "Filled.";
+  const next = stopped
+    ? "Finish the form in the Chrome window, then click Submit."
+    : yours || left.length ? "Do that in the Chrome window, then click Submit." : "Check the Chrome window and click Submit.";
   // New AI answers and fields left to you always wait for you, even in auto mode; learned ones don't.
   const hold = extra.ai.length > 0 || left.length > 0;
   if (await driver.challenge()) return fail("The form shows a verification check. Finish it in the open Chrome window.");
@@ -872,7 +893,7 @@ async function run(deps: ApplyDeps, app: ApplyJob): Promise<ApplyOutcome> {
     await setApplyStep(db, app.id, "submitting", `Submitting the form for ${where}.`);
     await driver.submit();
   } else {
-    await waitForYou(deps, app, `Filled.${yours}${byAi}${leftForYou}${except} ${yours || left.length ? "Do that in the Chrome window, then click Submit." : "Check the Chrome window and click Submit."}`);
+    await waitForYou(deps, app, `${start}${yours}${byAi}${leftForYou}${except} ${next}`);
     await driver.focus();
   }
 
@@ -913,7 +934,7 @@ async function run(deps: ApplyDeps, app: ApplyJob): Promise<ApplyOutcome> {
   };
   if (!(platform.mode === "auto" && !yours && !hold)) await deps.reportLeft?.(app.id, await remote.leftNow().catch(() => [])).catch(() => undefined);
   // Filled: the next application can be filled in another tab while this one waits for you.
-  deps.filled?.(true);
+  deps.filled?.(true, !!yours || left.length > 0);
   let waited = await waitForConfirmation(deps, [...prepared, ...extraSteps], app, platform, waitMs, remote, platform.mode === "auto" && !yours && !hold);
   if ("closed" in waited) return fail("The Chrome tab was closed before submitting.");
   if ("handBack" in waited) return { ...(await handBack(deps, app, "Handed back from the app.")), closeTab: true };

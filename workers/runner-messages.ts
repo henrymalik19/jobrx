@@ -6,8 +6,8 @@ export const SIGNED_OUT_EXIT = 77;
 /** The runner exits with this when the most runners are already running on the account (it says which). */
 export const TOO_MANY_EXIT = 78;
 
-/** An application filled and waiting for you. */
-export type WaitingForm = { id: string; title: string; company: string };
+/** An application open and waiting for you; `unfinished` when something on it is yours to do before it can be submitted. */
+export type WaitingForm = { id: string; title: string; company: string; unfinished?: boolean };
 
 /** From the runner to the app. */
 export type RunnerMessage =

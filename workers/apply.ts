@@ -690,11 +690,11 @@ async function main() {
       const others = () => [...waiting.keys()].some((id) => id !== app.id);
       const recorded = { ...record.driver, focus: async () => (others() ? undefined : record.driver.focus()) };
       // Its turn to fill is over: the next application can be filled. Only a form left waiting for you is
-      // listed and notified ("Ready for you to submit"); one that closed or was handed back isn't.
-      const filled = (isWaiting: boolean) => {
+      // listed and notified ("Ready for you to submit", or that it needs you); one that closed or was handed back isn't.
+      const filled = (isWaiting: boolean, unfinished = false) => {
         if (isWaiting) {
           waiting.set(app.id, tab);
-          const form = { id: app.id, title: app.job.title, company: app.job.company_name };
+          const form = { id: app.id, title: app.job.title, company: app.job.company_name, unfinished };
           forms.set(app.id, form);
           tell({ type: "waiting", form });
           tellState();

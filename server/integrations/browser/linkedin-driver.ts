@@ -92,6 +92,11 @@ const CHOICE_HELPERS = `
   };
 `;
 
+/** How long a page of the form gets to load. */
+const PAGE_LOAD_MS = 20_000;
+/** How much longer a page that hasn't changed after Next, and shows no errors, gets before it counts as stuck. */
+const SLOW_NEXT_MS = 8000;
+
 /** The Easy Apply form's buttons: what tells its dialog from another on the page (a Premium offer, a message). */
 const FORM_BUTTON = /^(next|continue|review|submit application)$/i;
 
@@ -202,6 +207,11 @@ export function linkedinDriver(page: Page, pace: Pace = HUMAN): FormDriver {
     .or(page.locator('[role="dialog"], dialog[open]').filter({ has: page.getByRole("button", { name: FORM_BUTTON }) }))
     .first();
   const button = (name: RegExp) => dialog.getByRole("button", { name });
+  /**
+   * Waits for the form's page to be there: LinkedIn shows the dialog with only a spinner in it first, and a page
+   * read then has no questions and no Next. False when its buttons never show.
+   */
+  const pageShown = () => button(FORM_BUTTON).first().waitFor({ timeout: PAGE_LOAD_MS }).then(() => true, () => false);
 
   /** The visible field (or radio group) whose question is `label`. */
   async function field(key: string): Promise<{ kind: "radio" | "checkbox" | "select" | "text"; inputs: Locator; options?: string[] } | null> {
@@ -306,7 +316,10 @@ export function linkedinDriver(page: Page, pace: Pace = HUMAN): FormDriver {
       if (shown === "none" || APPLIED.test(text)) return "no_form";
       await pause(page, pace);
       await apply.click();
-      return (await dialog.waitFor({ timeout: 15_000 }).then(() => true, () => false)) ? "ok" : "no_form";
+      if (!(await dialog.waitFor({ timeout: 15_000 }).then(() => true, () => false))) return "no_form";
+      // Still "ok" when its page never loads: going through it then stops there, for you to look at.
+      await pageShown();
+      return "ok";
     },
 
     async openFields(known) {
@@ -349,6 +362,12 @@ export function linkedinDriver(page: Page, pace: Pace = HUMAN): FormDriver {
       await pause(page, pace);
       await target.first().click();
       await page.waitForTimeout(1500);
+      // Slow to answer: the same page, with no errors on it, is still on its way to the next one.
+      for (let waited = 0; waited < SLOW_NEXT_MS; waited += 500) {
+        if ((await pageErrors()).length > 0 || (await dialog.innerText().catch(() => "")) !== before) break;
+        await page.waitForTimeout(500);
+      }
+      await pageShown();
       if ((await pageErrors()).length > 0) return "stuck";
       if ((await button(/submit application/i).count()) > 0) return "review";
       return (await dialog.innerText().catch(() => "")) === before ? "stuck" : "next";

@@ -7,6 +7,8 @@ import { z } from "zod";
 import type { Db, Json } from "@/server/db/types";
 import type { StructuredCall } from "@/server/integrations/anthropic/claude";
 import { unwrap } from "@/server/core/errors";
+import { normalizeQuestion } from "@/server/modules/prepare/answers";
+import { listAliases, listAnswers, listQuestions } from "@/server/modules/questions/questions.service";
 import { getProfile, profileLines } from "@/server/modules/profile/profile.service";
 import { getMonthlySpend, recordUsage } from "@/server/modules/usage/usage.service";
 import type { OpenField } from "./apply.service";
@@ -27,8 +29,11 @@ export const mapFieldsSchema = z.object({
   ),
 });
 
-/** One field's answer, as the runner fills it: null when it's left to the candidate. */
-export type FieldAnswer = { key: string; value: string[] | null; category: (typeof FIELD_CATEGORIES)[number]; reason: string };
+/**
+ * One field's answer, as the runner fills it: null when it's left to the candidate. `saved` when it's the
+ * candidate's own saved answer, which goes in over anything the site had filled in.
+ */
+export type FieldAnswer = { key: string; value: string[] | null; category: (typeof FIELD_CATEGORIES)[number]; reason: string; saved?: boolean };
 
 /** The request to answer open fields from the candidate's facts; the form's wording is untrusted. */
 export function buildMapFieldsPrompt(input: { facts: string[]; company: string; title: string; fields: OpenField[] }): { system: string; user: string } {
@@ -64,8 +69,29 @@ For each field give its index, category, value and a short reason.`;
 }
 
 /**
- * Answers a form's open fields from the candidate's profile with one Claude call, checked against
- * each field's options. Agreements are never sent to Claude: they're always the candidate's. Past
+ * The candidate's own saved answers for contact details a form asks in a wording seen before ("Middle name"), by
+ * field key. Only contact details in text boxes: other saved answers can depend on the job.
+ */
+async function savedContactAnswers(db: Db, userId: string, fields: OpenField[]): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  const texts = fields.filter((f) => f.kind === "text");
+  if (texts.length === 0) return out;
+  const answers = await listAnswers(db, userId);
+  if (answers.size === 0) return out;
+  const [aliases, questions] = await Promise.all([listAliases(db), listQuestions(db)]);
+  const contact = new Map(questions.filter((q) => q.category === "contact" && q.answer_source === "answer" && q.answer_type === "text").map((q) => [q.id, q]));
+  for (const f of texts) {
+    const alias = aliases.get(normalizeQuestion(f.label));
+    if (!alias || alias.polarity !== "same" || !contact.has(alias.question_id)) continue;
+    const value = answers.get(alias.question_id);
+    if (typeof value === "string" && value.trim()) out.set(f.key, value.trim());
+  }
+  return out;
+}
+
+/**
+ * Answers a form's open fields from the candidate's saved contact answers, then their profile with one
+ * Claude call, checked against each field's options. Agreements are never sent to Claude: they're always the candidate's. Past
  * the monthly spend cap, everything is left to them.
  */
 export async function mapOpenFields(
@@ -76,8 +102,12 @@ export async function mapOpenFields(
   now = new Date(),
 ): Promise<FieldAnswer[]> {
   const theirs = (f: OpenField, category: FieldAnswer["category"], reason: string): FieldAnswer => ({ key: f.key, value: null, category, reason });
-  const ask = input.fields.filter((f) => f.kind !== "agreement");
-  const answers = input.fields.filter((f) => f.kind === "agreement").map((f) => theirs(f, "agreement", "an agreement is always yours"));
+  const saved = await savedContactAnswers(db, userId, input.fields);
+  const ask = input.fields.filter((f) => f.kind !== "agreement" && !saved.has(f.key));
+  const answers: FieldAnswer[] = [
+    ...input.fields.filter((f) => f.kind === "agreement").map((f) => theirs(f, "agreement", "an agreement is always yours")),
+    ...[...saved].map(([key, value]) => ({ key, value: [value], category: "fact" as const, reason: "your saved answer", saved: true })),
+  ];
   if (ask.length === 0) return answers;
   const budget = await getMonthlySpend(db, userId, now);
   if (budget.spent >= budget.cap) return [...answers, ...ask.map((f) => theirs(f, "unsure", "the monthly Claude budget is used up"))];
